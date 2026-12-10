@@ -1,7 +1,13 @@
-//! Browser UI for pq-web, in Rust (WebAssembly). No JavaScript: every click
-//! is handled here and every request goes to the backend's `/api`, which is
-//! the MCP client.
+//! Browser UI for pq-web, in Rust (WebAssembly). Every click is handled
+//! here and every request goes to the backend's `/api`, which is the MCP
+//! client. The only JavaScript is the visual layer (`viz.js`: three.js and
+//! Motion), which this code drives through `window.pqViz`.
 #![forbid(unsafe_code)]
+
+mod i18n;
+mod md;
+
+use std::cell::{Cell, RefCell};
 
 use serde_json::{json, Value};
 use wasm_bindgen::{prelude::*, JsCast};
@@ -10,6 +16,29 @@ use web_sys::{
     Document, Element, HtmlInputElement, HtmlSelectElement, HtmlTextAreaElement, RequestInit,
     Response,
 };
+
+thread_local! {
+    /// Index into `i18n::LANGS`.
+    static LANG: Cell<usize> = const { Cell::new(0) };
+    /// Reports of the last demo run, for replaying a step in the 3D view.
+    static REPORTS: RefCell<Vec<Value>> = const { RefCell::new(Vec::new()) };
+}
+
+const LANG_KEY: &str = "pq-web.lang";
+
+/// Interface text in the current language.
+fn t(key: &str) -> &'static str {
+    i18n::text(LANG.get(), key)
+}
+
+/// `t` with `{0}`, `{1}`, ... filled in.
+fn tf(key: &str, args: &[&str]) -> String {
+    let mut out = t(key).to_string();
+    for (i, arg) in args.iter().enumerate() {
+        out = out.replace(&format!("{{{i}}}"), arg);
+    }
+    out
+}
 
 // ------------------------------------------------------------ DOM helpers --
 
@@ -65,14 +94,7 @@ fn result(id: &str, ok: bool, text: &str) {
     e.set_text_content(Some(&format!("{} {text}", if ok { "✓" } else { "✗" })));
 }
 
-/// Escape text for use inside HTML.
-fn esc(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&#39;")
-}
+use md::escape as esc;
 
 fn pretty(v: &Value) -> String {
     serde_json::to_string_pretty(&abbreviate(v)).unwrap_or_default()
@@ -118,7 +140,7 @@ async fn fetch_json(path: &str, body: Option<&Value>) -> Result<Value, String> {
     let window = web_sys::window().ok_or("no window")?;
     let response: Response = JsFuture::from(window.fetch_with_str_and_init(path, &init))
         .await
-        .map_err(|_| "the backend is not reachable".to_string())?
+        .map_err(|_| t("unreachable").to_string())?
         .dyn_into()
         .map_err(js)?;
     let text = JsFuture::from(response.text().map_err(js)?)
@@ -136,7 +158,7 @@ fn transport() -> String {
 /// One MCP request over the selected transport. Returns the whole backend
 /// reply: `{ ok, result | error, notifications, server_key, total_ms }`.
 async fn rpc(method: &str, params: Value) -> Result<Value, String> {
-    set_text("busy", &format!("{method} over {}…", transport()));
+    set_text("busy", &tf("busy", &[method, &transport()]));
     let reply = fetch_json(
         "/api/rpc",
         Some(&json!({ "transport": transport(), "method": method, "params": params })),
@@ -145,10 +167,13 @@ async fn rpc(method: &str, params: Value) -> Result<Value, String> {
     match &reply {
         Ok(r) => set_text(
             "busy",
-            &format!(
-                "{method} over {}: {:.0} ms",
-                s(&r["transport"]),
-                r["total_ms"].as_f64().unwrap_or(0.0)
+            &tf(
+                "busy.done",
+                &[
+                    method,
+                    s(&r["transport"]),
+                    &format!("{:.0}", r["total_ms"].as_f64().unwrap_or(0.0)),
+                ],
             ),
         ),
         Err(e) => set_text("busy", e),
@@ -183,6 +208,223 @@ async fn tool(name: &str, arguments: Value) -> Result<Value, String> {
     }
 }
 
+// --------------------------------------------------------------- language --
+
+fn local_storage() -> Option<web_sys::Storage> {
+    web_sys::window()?.local_storage().ok()?
+}
+
+/// `?name=value` from the page URL.
+fn query_param(name: &str) -> Option<String> {
+    let search = web_sys::window()?.location().search().ok()?;
+    search
+        .trim_start_matches('?')
+        .split('&')
+        .filter_map(|pair| pair.split_once('='))
+        .find(|(key, _)| *key == name)
+        .map(|(_, value)| value.to_string())
+}
+
+/// URL choice, then the saved preference, then the browser's languages.
+fn initial_language() -> usize {
+    let saved = local_storage().and_then(|st| st.get_item(LANG_KEY).ok()?);
+    let browser: Vec<String> = web_sys::window()
+        .map(|w| w.navigator().languages())
+        .map(|list| list.iter().filter_map(|v| v.as_string()).collect())
+        .unwrap_or_default();
+    i18n::detect(&[query_param("lang"), saved], &browser)
+}
+
+/// Fill every element that carries a text key.
+fn apply_language() {
+    let doc = document();
+    let each = |selector: &str, f: &dyn Fn(&Element, &str)| {
+        if let Ok(nodes) = doc.query_selector_all(selector) {
+            for i in 0..nodes.length() {
+                if let Some(e) = nodes.get(i).and_then(|n| n.dyn_into::<Element>().ok()) {
+                    f(&e, "");
+                }
+            }
+        }
+    };
+    each("[data-i18n]", &|e, _| {
+        let key = e.get_attribute("data-i18n").unwrap_or_default();
+        e.set_text_content(Some(t(&key)));
+    });
+    each("[data-i18n-ph]", &|e, _| {
+        let key = e.get_attribute("data-i18n-ph").unwrap_or_default();
+        let _ = e.set_attribute("placeholder", t(&key));
+    });
+    if let Some(root) = doc.document_element() {
+        let _ = root.set_attribute("lang", i18n::LANGS[LANG.get()].0);
+    }
+    set_val("lang", i18n::LANGS[LANG.get()].0);
+    update_protection();
+}
+
+/// Switch language; `remember` saves the choice for the next visit.
+fn set_language(index: usize, remember: bool) {
+    LANG.set(index.min(i18n::LANGS.len() - 1));
+    if remember {
+        if let Some(storage) = local_storage() {
+            let _ = storage.set_item(LANG_KEY, i18n::LANGS[LANG.get()].0);
+        }
+    }
+    apply_language();
+}
+
+// ------------------------------------------------------------ visual layer --
+
+/// `window.pqViz`, once `viz.js` has loaded. Absent when the module failed
+/// to load: every caller treats that as "no animation".
+fn viz() -> Option<JsValue> {
+    let window = web_sys::window()?;
+    let viz = js_sys::Reflect::get(&window, &"pqViz".into()).ok()?;
+    viz.is_object().then_some(viz)
+}
+
+fn viz_call(name: &str, args: &[JsValue]) -> Option<JsValue> {
+    let viz = viz()?;
+    let f: js_sys::Function = js_sys::Reflect::get(&viz, &name.into())
+        .ok()?
+        .dyn_into()
+        .ok()?;
+    let args: js_sys::Array = args.iter().collect();
+    f.apply(&viz, &args).ok()
+}
+
+/// "webgl", "static" (no WebGL) or "none" (module not loaded).
+fn viz_mode() -> String {
+    viz()
+        .and_then(|v| js_sys::Reflect::get(&v, &"state".into()).ok())
+        .and_then(|st| js_sys::Reflect::get(&st, &"mode".into()).ok())
+        .and_then(|m| m.as_string())
+        .unwrap_or_else(|| "none".into())
+}
+
+fn viz_steps_played() -> f64 {
+    viz()
+        .and_then(|v| js_sys::Reflect::get(&v, &"state".into()).ok())
+        .and_then(|st| js_sys::Reflect::get(&st, &"played".into()).ok())
+        .and_then(|n| n.as_f64())
+        .unwrap_or(0.0)
+}
+
+/// Start the 3D scene the first time its page is shown.
+fn viz_init() {
+    let mode = viz_call("init", &[el("viz").into()])
+        .and_then(|m| m.as_string())
+        .unwrap_or_else(|| "none".into());
+    if mode != "webgl" {
+        let _ = el("stage").class_list().add_1("static");
+        if REPORTS.with_borrow(Vec::is_empty) {
+            set_text("viz-caption", t("c.viz.static"));
+        }
+    }
+}
+
+/// Animate newly shown elements in.
+fn animate_in(selector: &str) {
+    if let Ok(nodes) = document().query_selector_all(selector) {
+        viz_call("enter", &[nodes.into()]);
+    }
+}
+
+fn sleep(ms: i32) -> JsFuture {
+    JsFuture::from(js_sys::Promise::new(&mut |resolve, _| {
+        if let Some(w) = web_sys::window() {
+            let _ = w.set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, ms);
+        }
+    }))
+}
+
+fn verdict(report: &Value) -> (&'static str, &'static str) {
+    match (report["executed"] == true, report["defended"] == true) {
+        (false, _) => ("warn", t("c.explained")),
+        (true, true) => ("ok", t("c.defended")),
+        (true, false) => ("bad", t("c.notdefended")),
+    }
+}
+
+fn demo_title(report: &Value) -> String {
+    let translated = t(&format!("d.{}", s(&report["id"])));
+    if translated.is_empty() {
+        s(&report["title"]).to_string()
+    } else {
+        translated.to_string()
+    }
+}
+
+/// Play reports `from..` in the 3D view (or only step `only` of one),
+/// highlighting the step being shown. Runs in the background.
+fn play_reports(from: usize, only_step: Option<usize>) {
+    spawn_local(async move {
+        let reports = REPORTS.with_borrow(Clone::clone);
+        let last = if only_step.is_some() {
+            from + 1
+        } else {
+            reports.len()
+        };
+        for (index, report) in reports.iter().enumerate().take(last).skip(from) {
+            let all_steps = report["steps"].as_array().cloned().unwrap_or_default();
+            let offset = only_step.unwrap_or(0);
+            let steps: Vec<Value> = all_steps
+                .iter()
+                .skip(offset)
+                .take(if only_step.is_some() { 1 } else { usize::MAX })
+                .map(|st| json!({ "ok": st["ok"], "toClient": s(&st["observed"]).starts_with("client") }))
+                .collect();
+            let payload = json!({ "executed": report["executed"], "steps": steps }).to_string();
+            let Ok(payload) = js_sys::JSON::parse(&payload) else {
+                return;
+            };
+            let title = demo_title(report);
+            let (_, verdict_text) = verdict(report);
+            let on_step = Closure::<dyn FnMut(i32)>::new(move |i: i32| {
+                let mark = |on: Option<usize>| {
+                    if let Ok(nodes) = document().query_selector_all("ul.steps li.playing") {
+                        for n in 0..nodes.length() {
+                            if let Some(e) = nodes.get(n).and_then(|n| n.dyn_into::<Element>().ok())
+                            {
+                                let _ = e.class_list().remove_1("playing");
+                            }
+                        }
+                    }
+                    if let Some(step) = on {
+                        if let Some(e) =
+                            document().get_element_by_id(&format!("step-{index}-{step}"))
+                        {
+                            let _ = e.class_list().add_1("playing");
+                        }
+                    }
+                };
+                if i < 0 {
+                    mark(None);
+                    set_text("viz-caption", &format!("{title} · {verdict_text}"));
+                } else {
+                    let step = i as usize + offset;
+                    mark(Some(step));
+                    let st = &all_steps[step.min(all_steps.len().saturating_sub(1))];
+                    set_text(
+                        "viz-caption",
+                        &format!("{title} · {} → {}", s(&st["attempt"]), s(&st["observed"])),
+                    );
+                }
+            });
+            let before = viz_steps_played();
+            let promise = viz_call("play", &[payload, on_step.as_ref().clone()]);
+            if let Some(Ok(promise)) = promise.map(|p| p.dyn_into::<js_sys::Promise>()) {
+                let _ = JsFuture::from(promise).await;
+            }
+            drop(on_step);
+            // A newer run took over: stop feeding the old one.
+            if viz_steps_played() < before + steps.len() as f64 && viz().is_some() {
+                return;
+            }
+        }
+    });
+}
+
 // ------------------------------------------------------------------ pages --
 
 fn show_page(name: &str) {
@@ -201,52 +443,57 @@ fn show_page(name: &str) {
             let _ = b.class_list().toggle_with_force("active", on);
         }
     }
+    if name == "crack" {
+        viz_init();
+    }
+    animate_in(&format!("#page-{name} > *"));
 }
 
 fn update_protection() {
     let badge = el("protection");
-    let (class, text) = match transport().as_str() {
-        "pq" => (
-            "badge ok",
-            "post-quantum: X25519+ML-KEM-768, Ed25519+ML-DSA-65",
-        ),
-        "http" => ("badge warn", "plaintext HTTP on loopback"),
-        _ => ("badge warn", "plaintext local pipe"),
+    let (class, key) = match transport().as_str() {
+        "pq" => ("badge ok", "badge.pq"),
+        "http" => ("badge warn", "badge.http"),
+        _ => ("badge warn", "badge.stdio"),
     };
     badge.set_class_name(class);
-    badge.set_text_content(Some(text));
+    badge.set_text_content(Some(t(key)));
 }
 
 async fn load_status() {
     match fetch_json("/api/status", None).await {
         Ok(st) => {
-            let t = &st["transports"];
+            let tr = &st["transports"];
             let row = |name: &str| {
                 format!(
                     "<tr><td><b>{name}</b></td><td class=mono>{}</td><td>{}</td></tr>",
-                    esc(s(&t[name]["target"])),
-                    if t[name]["post_quantum"] == true {
+                    esc(s(&tr[name]["target"])),
+                    if tr[name]["post_quantum"] == true {
                         format!(
-                            "<span class='badge ok'>post-quantum</span> <small class=dim>server key {}</small>",
-                            esc(s(&t[name]["server_fingerprint"]))
+                            "<span class='badge ok'>{}</span><br><small class='dim mono'>{}</small>",
+                            esc(t("badge.pq")),
+                            esc(&tf("serverkey", &[s(&tr[name]["server_fingerprint"])]))
                         )
                     } else {
-                        "<span class='badge warn'>plaintext</span>".into()
+                        format!("<span class='badge warn'>{}</span>", esc(t("badge.plain")))
                     }
                 )
             };
             set_html(
                 "status",
                 &format!(
-                    "<table><tr><th>Transport</th><th>Target</th><th>In transit</th></tr>{}{}{}</table>\
-                     <p><small class=dim>Data directory: {}</small></p>",
+                    "<div class=table-scroll><table><tr><th>{}</th><th>{}</th><th>{}</th></tr>{}{}{}</table></div>\
+                     <p class=dim>{}</p>",
+                    esc(t("th.transport")),
+                    esc(t("th.target")),
+                    esc(t("th.transit")),
                     row("pq"),
                     row("http"),
                     row("stdio"),
-                    esc(s(&st["data_dir"]))
+                    esc(&tf("datadir", &[s(&st["data_dir"])]))
                 ),
             );
-            set_text("data-dir", &format!("in {}", s(&st["data_dir"])));
+            set_text("data-dir", &tf("w.in", &[s(&st["data_dir"])]));
         }
         Err(e) => set_text("status", &e),
     }
@@ -257,24 +504,31 @@ async fn refresh_wallets(select: Option<&str>) -> Result<usize, String> {
     let listed = tool("wallet_list", json!({})).await?;
     let wallets = listed["wallets"].as_array().cloned().unwrap_or_default();
     let previous = select.map(str::to_string).unwrap_or_else(|| val("wallet"));
-    let mut rows =
-        String::from("<table><tr><th>Label</th><th>Address</th><th>Created</th><th></th></tr>");
+    let mut rows = format!(
+        "<div class=table-scroll><table><tr><th>{}</th><th>{}</th><th>{}</th><th></th></tr>",
+        esc(t("w.th.label")),
+        esc(t("w.th.address")),
+        esc(t("w.th.created"))
+    );
     let mut options = String::new();
     for w in &wallets {
         let (label, address) = (esc(s(&w["label"])), esc(s(&w["address"])));
         rows += &format!(
             "<tr><td>{label}</td><td class=mono>{address}</td><td>{}</td><td>\
-             <button data-action='wallet-select' data-arg='{address}'>Use</button>\
-             <button data-action='wallet-export' data-arg='{address}'>Export</button>\
-             <button class=danger data-action='wallet-delete' data-arg='{address}'>Delete</button></td></tr>",
-            esc(s(&w["created_at"]))
+             <button class='btn small' data-action='wallet-select' data-arg='{address}'>{}</button>\
+             <button class='btn small' data-action='wallet-export' data-arg='{address}'>{}</button>\
+             <button class='btn small danger' data-action='wallet-delete' data-arg='{address}'>{}</button></td></tr>",
+            esc(s(&w["created_at"])),
+            esc(t("w.use")),
+            esc(t("w.export")),
+            esc(t("w.delete"))
         );
-        options += &format!("<option value='{address}'>{label} — {address}</option>");
+        options += &format!("<option value='{address}'>{label} · {address}</option>");
     }
-    rows += "</table>";
+    rows += "</table></div>";
     if wallets.is_empty() {
-        rows = "<p><small class=dim>No wallets yet. Create one above.</small></p>".into();
-        options = "<option value=''>(none yet)</option>".into();
+        rows = format!("<p class=dim>{}</p>", esc(t("w.empty")));
+        options = format!("<option value=''>{}</option>", esc(t("none")));
     }
     set_html("wallet-list", &rows);
     set_html("wallet", &options);
@@ -287,7 +541,7 @@ async fn refresh_wallets(select: Option<&str>) -> Result<usize, String> {
 fn need_wallet() -> Result<String, String> {
     let w = val("wallet");
     if w.is_empty() {
-        Err("create a wallet first (Wallets page)".into())
+        Err(t("w.need").into())
     } else {
         Ok(w)
     }
@@ -304,11 +558,13 @@ async fn wallet_create() -> Result<String, String> {
     let address = s(&w["address"]).to_string();
     refresh_wallets(Some(&address)).await?;
     set_val("new-label", "");
-    Ok(format!(
-        "Created {} ({}). Public key {} bytes. The mnemonic stayed on the server.",
-        s(&w["label"]),
-        address,
-        s(&w["public_key"]).len() / 2
+    Ok(tf(
+        "w.created",
+        &[
+            s(&w["label"]),
+            &address,
+            &(s(&w["public_key"]).len() / 2).to_string(),
+        ],
     ))
 }
 
@@ -326,15 +582,17 @@ async fn sign() -> Result<String, String> {
     set_text("verify-msg", "");
     set_text(
         "sign-time",
-        &format!(
-            "signed in {:.1} ms on the server",
-            signed["sign_ms"].as_f64().unwrap_or(0.0)
+        &tf(
+            "s.time",
+            &[&format!("{:.1}", signed["sign_ms"].as_f64().unwrap_or(0.0))],
         ),
     );
-    Ok(format!(
-        "{}-byte ML-DSA-87 signature by {}",
-        signed["signature_bytes"],
-        s(&signed["address"])
+    Ok(tf(
+        "s.signed",
+        &[
+            &signed["signature_bytes"].to_string(),
+            s(&signed["address"]),
+        ],
     ))
 }
 
@@ -352,11 +610,13 @@ async fn verify() -> Result<(bool, String), String> {
     .await?;
     let sig = v["signature_valid"] == true;
     let addr = v["address_matches"] != false;
-    let text = format!(
-        "signature {} · address {} (public key hashes to {})",
-        if sig { "VALID" } else { "INVALID" },
-        if addr { "matches" } else { "does NOT match" },
-        v["derived_address"].as_str().unwrap_or("n/a"),
+    let text = tf(
+        "s.result",
+        &[
+            t(if sig { "s.valid" } else { "s.invalid" }),
+            t(if addr { "s.match" } else { "s.nomatch" }),
+            v["derived_address"].as_str().unwrap_or("n/a"),
+        ],
     );
     Ok((v["valid"] == true, text))
 }
@@ -381,9 +641,12 @@ async fn seal() -> Result<String, String> {
     )
     .await?;
     set_val("e-envelope", s(&sealed["envelope"]));
-    Ok(format!(
-        "Sealed: {} bytes ({} bytes overhead)",
-        sealed["envelope_bytes"], sealed["overhead_bytes"]
+    Ok(tf(
+        "e.sealed",
+        &[
+            &sealed["envelope_bytes"].to_string(),
+            &sealed["overhead_bytes"].to_string(),
+        ],
     ))
 }
 
@@ -393,18 +656,14 @@ async fn open() -> Result<String, String> {
         json!({ "wallet": need_wallet()?, "context": val("e-context"), "envelope": val("e-envelope") }),
     )
     .await?;
-    Ok(format!("Opened: {}", s(&opened["plaintext"])))
+    Ok(tf("e.opened", &[s(&opened["plaintext"])]))
 }
 
-fn render_reports(out: &Value) -> String {
+fn render_reports(reports: &[Value]) -> String {
     let mut html = String::new();
-    for r in out["reports"].as_array().into_iter().flatten() {
+    for (index, r) in reports.iter().enumerate() {
         let executed = r["executed"] == true;
-        let (class, verdict) = match (executed, r["defended"] == true) {
-            (false, _) => ("warn", "EXPLAINED, NOT EXECUTED"),
-            (true, true) => ("ok", "DEFENDED"),
-            (true, false) => ("bad", "NOT DEFENDED"),
-        };
+        let (class, verdict_text) = verdict(r);
         let assumptions: Vec<&str> = r["assumptions"]
             .as_array()
             .into_iter()
@@ -412,28 +671,32 @@ fn render_reports(out: &Value) -> String {
             .filter_map(Value::as_str)
             .collect();
         html += &format!(
-            "<div class=report><h3>{} <span class='badge {class}'>{verdict}</span> <small class=dim>{} · {} · {} ms</small></h3>\
-             <p><b>Attack.</b> {}</p><ul class=steps>",
-            esc(s(&r["title"])),
+            "<div class=report data-verdict={class}><h3>{} <span class='badge {class}'>{}</span> \
+             <small class=dim>{} · {} · {} ms</small></h3><p><b>{}</b> {}</p><ul class=steps>",
+            esc(&demo_title(r)),
+            esc(verdict_text),
             esc(&assumptions.join(", ")),
             esc(s(&r["target"])),
             r["elapsed_ms"],
+            esc(t("c.attack")),
             esc(s(&r["attack"]))
         );
-        for step in r["steps"].as_array().into_iter().flatten() {
+        for (step_index, step) in r["steps"].as_array().into_iter().flatten().enumerate() {
             let class = match (executed, step["ok"] == true) {
                 (false, _) => "info",
                 (true, true) => "ok",
                 (true, false) => "bad",
             };
             html += &format!(
-                "<li class={class}><b>{}</b><br>→ {}</li>",
+                "<li class={class} id='step-{index}-{step_index}'><button class=step data-action='viz-step' data-arg='{index}:{step_index}'>\
+                 <b>{}</b><span class=saw>→ {}</span></button></li>",
                 esc(s(&step["attempt"])),
                 esc(s(&step["observed"]))
             );
         }
         html += &format!(
-            "</ul><p class=lesson><b>Why.</b> {}</p></div>",
+            "</ul><p class=lesson><b>{}</b> {}</p></div>",
+            esc(t("c.why")),
             esc(s(&r["lesson"]))
         );
     }
@@ -443,7 +706,7 @@ fn render_reports(out: &Value) -> String {
 /// Returns (all executed attacks refused, summary).
 async fn crack(demo: &str) -> Result<(bool, String), String> {
     let live = val("crack-mode") == "live";
-    set_text("crack-summary", "running…");
+    set_text("crack-summary", t("c.running"));
     let out = if live {
         let out = fetch_json("/api/crack", Some(&json!({ "demo": demo }))).await?;
         if out["ok"] != true {
@@ -453,8 +716,44 @@ async fn crack(demo: &str) -> Result<(bool, String), String> {
     } else {
         tool("crack_run", json!({ "demo": demo })).await?
     };
-    set_html("crack-reports", &render_reports(&out));
-    Ok((out["all_defended"] == true, s(&out["summary"]).to_string()))
+    let reports = out["reports"].as_array().cloned().unwrap_or_default();
+    set_html("crack-reports", &render_reports(&reports));
+    let executed = reports.iter().filter(|r| r["executed"] == true).count();
+    let defended = reports
+        .iter()
+        .filter(|r| r["executed"] == true && r["defended"] == true)
+        .count();
+    REPORTS.set(reports);
+    animate_in("#crack-reports > .report");
+    play_reports(0, None);
+    Ok((
+        executed == defended,
+        tf("c.summary", &[&defended.to_string(), &executed.to_string()]),
+    ))
+}
+
+/// Show one of the project's documents, rendered from Markdown.
+/// `which` is `security`, `spec`, `worklog`, optionally with `:N` to jump to
+/// numbered section N.
+async fn show_doc(which: &str) -> Result<(), String> {
+    let (name, section) = which.split_once(':').unwrap_or((which, ""));
+    let uri = match name {
+        "security" => "pq://security/assumptions",
+        "spec" => "pq://spec",
+        "worklog" => "pq://worklog",
+        other => return Err(format!("unknown document {other}")),
+    };
+    show_page("docs");
+    let reply = rpc("resources/read", json!({ "uri": uri })).await?;
+    let markdown = s(&reply["result"]["contents"][0]["text"]);
+    set_html("doc-body", &md::render(markdown));
+    set_text("doc-hint", t("doc.english"));
+    // Jump to the asked section; without one, stay at the top of the page.
+    if let Some(target) = document().get_element_by_id(&format!("sec-{section}")) {
+        target.scroll_into_view();
+    }
+    animate_in("#doc-body");
+    Ok(())
 }
 
 async fn usecase() -> Result<(), String> {
@@ -474,38 +773,25 @@ async fn usecase() -> Result<(), String> {
     let pq = info["session"]["post_quantum"] == true;
     add(
         pq,
-        format!(
-            "1. Channel: {} — {}{}",
-            s(&info["session"]["transport"]),
-            s(&info["session"]["protection"]),
-            if pq {
-                ""
-            } else {
-                ". A recording of this session is readable once X25519 is broken: switch the transport to pq."
-            }
-        ),
+        tf(
+            "u.s1",
+            &[
+                s(&info["session"]["transport"]),
+                s(&info["session"]["protection"]),
+            ],
+        ) + if pq { "" } else { t("u.s1.warn") },
     );
     let signed = tool(
         "sign_message",
         json!({ "wallet": wallet, "message": statement }),
     )
     .await?;
-    add(
-        true,
-        format!(
-            "2. The agent signs the statement with ML-DSA-87: {} bytes (ECDSA would be 64).",
-            signed["signature_bytes"]
-        ),
-    );
+    add(true, tf("u.s2", &[&signed["signature_bytes"].to_string()]));
     let check = |message: String| json!({ "public_key": signed["public_key"], "message": message, "signature": signed["signature"], "address": signed["address"] });
     let good = tool("verify_message", check(statement.clone())).await?;
     add(
         good["valid"] == true,
-        format!(
-            "3. An auditor verifies it against the agent's address {}: valid = {}",
-            s(&signed["address"]),
-            good["valid"]
-        ),
+        tf("u.s3", &[s(&signed["address"]), &good["valid"].to_string()]),
     );
     let forged = tool(
         "verify_message",
@@ -514,10 +800,7 @@ async fn usecase() -> Result<(), String> {
     .await?;
     add(
         forged["valid"] == false,
-        format!(
-            "4. Someone edits the statement afterwards: valid = {} (must be false)",
-            forged["valid"]
-        ),
+        tf("u.s4", &[&forged["valid"].to_string()]),
     );
     let sealed = tool(
         "envelope_seal",
@@ -531,46 +814,38 @@ async fn usecase() -> Result<(), String> {
     .await?;
     add(
         opened["plaintext"] == statement.as_str(),
-        format!(
-            "5. The record is stored encrypted to the agent with the hybrid envelope ({} bytes) and opens again.",
-            sealed["envelope_bytes"]
-        ),
+        tf("u.s5", &[&sealed["envelope_bytes"].to_string()]),
     );
-    add(
-        true,
-        "Not shown: the wallet key lives unencrypted on the server's disk, and the signature has no domain or time binding. See SECURITY.md.".into(),
-    );
+    add(true, t("u.s6").into());
+    animate_in("#usecase-steps > li");
     Ok(())
 }
 
 async fn list(method: &str) -> Result<(), String> {
     let reply = rpc(method, json!({})).await?;
     let result = &reply["result"];
-    let mut html = String::new();
     let key = ["tools", "resources", "resourceTemplates", "prompts"]
         .into_iter()
         .find(|k| result.get(k).is_some())
         .unwrap_or("tools");
-    html += "<table>";
+    let mut html = String::from("<div class=table-scroll><table>");
     for item in result[key].as_array().into_iter().flatten() {
         let name = item["name"].as_str().unwrap_or_default();
         let id = item["uri"]
             .as_str()
             .or(item["uriTemplate"].as_str())
             .unwrap_or(name);
+        let button = |action: &str, arg: &str, label: &str| {
+            format!(
+                "<button class='btn small' data-action='{action}' data-arg='{}'>{}</button>",
+                esc(arg),
+                esc(label)
+            )
+        };
         let action = match key {
-            "tools" => format!(
-                "<button data-action='pick-tool' data-arg='{}'>Fill</button>",
-                esc(name)
-            ),
-            "resources" => format!(
-                "<button data-action='pick-resource' data-arg='{}'>Read</button>",
-                esc(id)
-            ),
-            "prompts" => format!(
-                "<button data-action='pick-prompt' data-arg='{}'>Fill</button>",
-                esc(name)
-            ),
+            "tools" => button("pick-tool", name, t("i.fill")),
+            "resources" => button("pick-resource", id, t("i.read")),
+            "prompts" => button("pick-prompt", name, t("i.fill")),
             _ => String::new(),
         };
         html += &format!(
@@ -582,17 +857,17 @@ async fn list(method: &str) -> Result<(), String> {
                 .unwrap_or_default())
         );
     }
-    html += "</table>";
+    html += "</table></div>";
     if let Some(next) = result["nextCursor"].as_str() {
-        html += &format!("<p><small class=dim>nextCursor: {}</small></p>", esc(next));
+        html += &format!("<p class=dim>nextCursor: {}</p>", esc(next));
     }
     set_html("listing", &html);
     Ok(())
 }
 
 async fn raw() -> Result<(), String> {
-    let params: Value = serde_json::from_str(&val("raw-params"))
-        .map_err(|e| format!("params are not JSON: {e}"))?;
+    let params: Value =
+        serde_json::from_str(&val("raw-params")).map_err(|e| tf("i.badjson", &[&e.to_string()]))?;
     let reply = fetch_json(
         "/api/rpc",
         Some(&json!({ "transport": transport(), "method": val("raw-method"), "params": params })),
@@ -613,7 +888,7 @@ async fn raw() -> Result<(), String> {
     set_text(
         "raw-notes",
         &if notes.is_empty() {
-            "(none)".to_string()
+            t("i.nonotes").to_string()
         } else {
             notes.join("\n")
         },
@@ -623,24 +898,24 @@ async fn raw() -> Result<(), String> {
 
 /// Returns (passed, total).
 async fn selftest() -> Result<(usize, usize), String> {
-    set_text("selftest-summary", "running…");
+    set_text("selftest-summary", t("c.running"));
     let out = fetch_json("/api/selftest", Some(&json!({ "transport": transport() }))).await?;
     let checks = out["checks"]
         .as_array()
         .cloned()
         .ok_or_else(|| s(&out["error"]).to_string())?;
-    let mut html = String::from("<table>");
+    let mut html = String::from("<div class=table-scroll><table>");
     for c in &checks {
         let ok = c["pass"] == true;
         html += &format!(
             "<tr><td class={}><b>{}</b></td><td>{}<br><small class=dim>{}</small></td></tr>",
             if ok { "ok" } else { "bad" },
-            if ok { "PASS" } else { "FAIL" },
+            esc(t(if ok { "t.pass" } else { "t.fail" })),
             esc(s(&c["name"])),
             esc(s(&c["detail"]))
         );
     }
-    set_html("selftest-list", &(html + "</table>"));
+    set_html("selftest-list", &(html + "</table></div>"));
     let passed = checks.iter().filter(|c| c["pass"] == true).count();
     Ok((passed, checks.len()))
 }
@@ -681,7 +956,7 @@ async fn handle(action: String, arg: String) {
         }
         "wallet-select" => {
             set_val("wallet", &arg);
-            result("wallet-msg", true, &format!("Using {arg}"));
+            result("wallet-msg", true, &tf("w.using", &[&arg]));
         }
         "wallet-export" => {
             match tool(
@@ -699,7 +974,7 @@ async fn handle(action: String, arg: String) {
             let _ = refresh_wallets(None).await;
             set_val("mnemonic", "");
             match outcome {
-                Ok(v) => result("wallet-msg", true, &format!("Deleted {}", s(&v["address"]))),
+                Ok(v) => result("wallet-msg", true, &tf("w.deleted", &[s(&v["address"])])),
                 Err(e) => result("wallet-msg", false, &e),
             }
         }
@@ -713,11 +988,7 @@ async fn handle(action: String, arg: String) {
                 Ok(v) => {
                     set_val("import-mnemonic", "");
                     let _ = refresh_wallets(Some(s(&v["address"]))).await;
-                    result(
-                        "import-msg",
-                        true,
-                        &format!("Imported {}", s(&v["address"])),
-                    );
+                    result("import-msg", true, &tf("w.imported", &[s(&v["address"])]));
                 }
                 Err(e) => result("import-msg", false, &e),
             }
@@ -745,15 +1016,19 @@ async fn handle(action: String, arg: String) {
             Ok((ok, summary)) => result("crack-summary", ok, &summary),
             Err(e) => result("crack-summary", false, &e),
         },
-        "security" => match rpc(
-            "resources/read",
-            json!({ "uri": "pq://security/assumptions" }),
-        )
-        .await
-        {
-            Ok(r) => set_text("security", s(&r["result"]["contents"][0]["text"])),
-            Err(e) => set_text("security", &e),
-        },
+        "viz-step" => {
+            if let Some((report, step)) = arg.split_once(':') {
+                if let (Ok(report), Ok(step)) = (report.parse(), step.parse()) {
+                    el("stage").scroll_into_view();
+                    play_reports(report, Some(step));
+                }
+            }
+        }
+        "doc" => {
+            if let Err(e) = show_doc(&arg).await {
+                set_text("doc-body", &e);
+            }
+        }
         "usecase" => {
             if let Err(e) = usecase().await {
                 let _ = el("usecase-steps")
@@ -795,7 +1070,10 @@ async fn handle(action: String, arg: String) {
             Ok((passed, total)) => result(
                 "selftest-summary",
                 passed == total,
-                &format!("{passed} of {total} checks passed over {}", transport()),
+                &tf(
+                    "t.summary",
+                    &[&passed.to_string(), &total.to_string(), &transport()],
+                ),
             ),
             Err(e) => result("selftest-summary", false, &e),
         },
@@ -805,6 +1083,8 @@ async fn handle(action: String, arg: String) {
 
 /// `?autotest=1`: drive the UI through its own handlers and write the
 /// outcome into `#autotest`, so a headless browser can check the page.
+/// Checks read classes and values, not translated text, except where the
+/// text itself is under test.
 async fn autotest() {
     let mut log: Vec<String> = Vec::new();
     let mut failed = 0;
@@ -818,8 +1098,59 @@ async fn autotest() {
         ));
     };
     let text = |id: &str| el(id).text_content().unwrap_or_default();
+    let passed = |id: &str| el(id).class_name().contains("ok");
+    let count = |selector: &str| {
+        document()
+            .query_selector_all(selector)
+            .map_or(0, |n| n.length())
+    };
 
-    for t in ["pq", "http", "stdio"] {
+    // Language: what was detected, then each language applied and saved.
+    let detected = i18n::LANGS[LANG.get()].0;
+    check(
+        "language at start",
+        true,
+        format!(
+            "{detected} (?lang={:?}, browser={:?})",
+            query_param("lang"),
+            web_sys::window().and_then(|w| w.navigator().language())
+        ),
+    );
+    for (index, (code, _)) in i18n::LANGS.iter().enumerate() {
+        set_language(index, true);
+        let nav = document()
+            .query_selector("nav button[data-arg=wallets]")
+            .ok()
+            .flatten()
+            .and_then(|e| e.text_content())
+            .unwrap_or_default();
+        let html_lang = document()
+            .document_element()
+            .and_then(|e| e.get_attribute("lang"))
+            .unwrap_or_default();
+        let saved = local_storage()
+            .and_then(|st| st.get_item(LANG_KEY).ok()?)
+            .unwrap_or_default();
+        check(
+            &format!("language {code}"),
+            nav == i18n::text(index, "nav.wallets")
+                && html_lang == *code
+                && saved == *code
+                && val("lang") == *code
+                && text("protection") == i18n::text(index, "badge.pq"),
+            format!("nav shows {nav:?}, <html lang={html_lang}>, saved {saved:?}"),
+        );
+    }
+    let untranslated = count("[data-i18n]:empty");
+    check(
+        "every labelled element has text",
+        untranslated == 0,
+        format!("{untranslated} empty"),
+    );
+    // The flows below run in Korean for one transport and English for the rest.
+    for transport_name in ["pq", "http", "stdio"] {
+        set_language(usize::from(transport_name == "http"), false);
+        let t = transport_name;
         set_val("transport", t);
         update_protection();
         handle("info".into(), String::new()).await;
@@ -838,7 +1169,7 @@ async fn autotest() {
         handle("wallet-create".into(), String::new()).await;
         check(
             &format!("{t}: create wallet"),
-            text("wallet-msg").starts_with('✓'),
+            passed("wallet-msg"),
             text("wallet-msg"),
         );
         let address = val("wallet");
@@ -852,20 +1183,20 @@ async fn autotest() {
         handle("verify".into(), String::new()).await;
         check(
             &format!("{t}: verify"),
-            text("verify-msg").starts_with('✓'),
+            passed("verify-msg"),
             text("verify-msg"),
         );
         handle("tamper-message".into(), String::new()).await;
         check(
             &format!("{t}: tampered message rejected"),
-            text("verify-msg").starts_with('✗'),
+            !passed("verify-msg"),
             text("verify-msg"),
         );
         handle("sign".into(), String::new()).await;
         handle("tamper-signature".into(), String::new()).await;
         check(
             &format!("{t}: tampered signature rejected"),
-            text("verify-msg").starts_with('✗'),
+            !passed("verify-msg"),
             text("verify-msg"),
         );
 
@@ -879,11 +1210,10 @@ async fn autotest() {
         );
 
         handle("usecase".into(), String::new()).await;
-        let steps = el("usecase-steps").inner_html();
-        let bad = steps.matches("class=\"bad\"").count();
+        let bad = count("#usecase-steps > li.bad");
         check(
             &format!("{t}: use case scenario"),
-            steps.matches("<li").count() == 6 && bad == usize::from(t != "pq"),
+            count("#usecase-steps > li") == 6 && bad == u32::from(t != "pq"),
             format!("{bad} flagged step(s); only a non-pq channel may be flagged"),
         );
 
@@ -896,35 +1226,106 @@ async fn autotest() {
         handle("wallet-delete".into(), address).await;
         check(
             &format!("{t}: delete wallet"),
-            text("wallet-msg").contains("Deleted"),
+            passed("wallet-msg") && val("wallet").is_empty(),
             text("wallet-msg"),
         );
     }
+    set_language(0, false);
 
     set_val("transport", "pq");
+    handle("nav".into(), "crack".into()).await;
+    check(
+        "3D view",
+        matches!(viz_mode().as_str(), "webgl" | "static"),
+        format!(
+            "mode {} (webgl = three.js scene, static = still image fallback)",
+            viz_mode()
+        ),
+    );
     for mode in ["live", "tool"] {
         set_val("crack-mode", mode);
         handle("crack".into(), "all".into()).await;
-        let reports = el("crack-reports").inner_html();
         check(
-            &format!("crack all ({mode})"),
-            text("crack-summary").contains("5 of 5")
-                && reports.matches(">DEFENDED<").count() == 5
-                && reports.matches("NOT EXECUTED").count() == 1
-                && !reports.contains("NOT DEFENDED"),
+            &format!("break-it demos, all ({mode})"),
+            passed("crack-summary")
+                && count("#crack-reports .report[data-verdict=ok]") == 6
+                && count("#crack-reports .report[data-verdict=warn]") == 1
+                && count("#crack-reports .report[data-verdict=bad]") == 0,
             text("crack-summary"),
         );
     }
-    handle("security".into(), String::new()).await;
+    let before = viz_steps_played();
+    handle("crack".into(), "canonical".into()).await;
+    let steps = count("#crack-reports li.ok");
     check(
-        "security resource",
-        text("security").contains("Canonical encoding"),
-        "SECURITY.md shown".into(),
+        "encoding edge cases (ABEL-001)",
+        passed("crack-summary") && steps >= 8 && count("#crack-reports li.bad") == 0,
+        format!("{steps} non-canonical encodings refused"),
     );
+    for _ in 0..40 {
+        if viz_steps_played() > before {
+            break;
+        }
+        let _ = sleep(100).await;
+    }
+    check(
+        "demo steps are animated",
+        viz_steps_played() > before || viz_mode() == "none",
+        format!("{} step animations started", viz_steps_played() - before),
+    );
+
+    handle("doc".into(), "security".into()).await;
+    let body = el("doc-body").inner_html();
+    check(
+        "docs: assumptions table",
+        body.contains("<td>A10</td>")
+            && body.contains("Canonical encoding")
+            && !body.contains("| A1 "),
+        format!("{} tables rendered", body.matches("<table>").count()),
+    );
+    handle("doc".into(), "spec:6".into()).await;
+    let body = el("doc-body").inner_html();
+    check(
+        "docs: handshake spec, test list, commit plan",
+        ["sec-6", "sec-8", "sec-10", "sec-11"]
+            .iter()
+            .all(|id| document().get_element_by_id(id).is_some())
+            && body.contains("ClientHello"),
+        "sections 6, 8, 10 and 11 present".into(),
+    );
+    handle("doc".into(), "worklog".into()).await;
+    check(
+        "docs: worklog",
+        el("doc-body").inner_html().contains("ABEL-001"),
+        "WORKLOG.md shown".into(),
+    );
+
+    // Entry animations must leave everything fully visible.
+    let _ = sleep(1600).await;
+    let mut faded = 0;
+    if let Ok(nodes) = document().query_selector_all(".page.active > *, #crack-reports > .report") {
+        for i in 0..nodes.length() {
+            let opacity = nodes
+                .get(i)
+                .and_then(|n| n.dyn_into::<Element>().ok())
+                .and_then(|e| web_sys::window()?.get_computed_style(&e).ok()?)
+                .and_then(|style| style.get_property_value("opacity").ok())
+                .unwrap_or_default();
+            if opacity != "1" {
+                faded += 1;
+            }
+        }
+    }
+    check(
+        "content is fully visible after the entry animations",
+        faded == 0,
+        format!("{faded} element(s) left faded"),
+    );
+
     handle("list".into(), "tools/list".into()).await;
     check(
         "inspector: tools/list",
-        el("listing").inner_html().matches("<tr>").count() == 15,
+        count("#listing tr") == 15,
         "15 tools".into(),
     );
     handle("pick-resource".into(), "pq://info".into()).await;
@@ -944,9 +1345,13 @@ async fn autotest() {
     handle("selftest".into(), String::new()).await;
     check(
         "self-test over pq",
-        text("selftest-summary").starts_with('✓'),
+        passed("selftest-summary"),
         text("selftest-summary"),
     );
+    // Leave no saved language behind from the checks above.
+    if let Some(storage) = local_storage() {
+        let _ = storage.remove_item(LANG_KEY);
+    }
 
     let total = log.len();
     let verdict = if failed == 0 {
@@ -973,6 +1378,14 @@ async fn autotest() {
 }
 
 fn main() {
+    // `?still=1`: no motion, for screenshots.
+    if query_param("still").as_deref() == Some("1") {
+        if let Some(root) = document().document_element() {
+            let _ = root.class_list().add_1("still");
+        }
+    }
+    set_language(initial_language(), false);
+
     // One listener for every button: `data-action` names the handler.
     let on_click = Closure::<dyn FnMut(web_sys::Event)>::new(|event: web_sys::Event| {
         let Some(target) = event.target().and_then(|t| t.dyn_into::<Element>().ok()) else {
@@ -994,20 +1407,56 @@ fn main() {
         .expect("listen for clicks");
     on_click.forget();
 
-    let on_change = Closure::<dyn FnMut()>::new(update_protection);
+    let on_transport = Closure::<dyn FnMut()>::new(update_protection);
     el("transport")
-        .add_event_listener_with_callback("change", on_change.as_ref().unchecked_ref())
+        .add_event_listener_with_callback("change", on_transport.as_ref().unchecked_ref())
         .expect("listen for transport changes");
-    on_change.forget();
+    on_transport.forget();
 
-    update_protection();
+    // Choosing a language applies it at once and remembers it.
+    let on_language = Closure::<dyn FnMut()>::new(|| {
+        let chosen = val("lang");
+        if let Some(index) = i18n::LANGS.iter().position(|(code, _)| *code == chosen) {
+            set_language(index, true);
+            spawn_local(async {
+                load_status().await;
+                let _ = refresh_wallets(None).await;
+            });
+        }
+    });
+    el("lang")
+        .add_event_listener_with_callback("change", on_language.as_ref().unchecked_ref())
+        .expect("listen for language changes");
+    on_language.forget();
+
     spawn_local(async {
         load_status().await;
         let _ = refresh_wallets(None).await;
-        let search = web_sys::window()
-            .and_then(|w| w.location().search().ok())
-            .unwrap_or_default();
-        if search.contains("autotest=1") {
+        animate_in("#page-overview > *");
+        // Deep links: ?page=crack opens a page, &run=replay runs a demo there.
+        if let Some(page) = query_param("page") {
+            if document()
+                .get_element_by_id(&format!("page-{page}"))
+                .is_some()
+            {
+                handle("nav".into(), page).await;
+            }
+        }
+        if let Some(demo) = query_param("run") {
+            handle("nav".into(), "crack".into()).await;
+            handle("crack".into(), demo).await;
+        }
+        if let Some(doc) = query_param("doc") {
+            handle("doc".into(), doc).await;
+        }
+        if query_param("autotest").as_deref() == Some("1") {
+            // The visual layer is a module and may still be loading.
+            for _ in 0..30 {
+                if viz().is_some() {
+                    break;
+                }
+                let _ = sleep(100).await;
+            }
             autotest().await;
         }
     });

@@ -12,7 +12,7 @@ target/debug/pq-web --data-dir "$WORK/data" --addr "127.0.0.1:$PORT" \
   --autotest-report "$WORK/report.txt" 2>"$WORK/web.log" &
 WEB=$!
 sleep 2
-"$CHROME" --headless=new --disable-gpu --no-first-run --user-data-dir="$WORK/chrome" \
+"$CHROME" --headless=new --enable-unsafe-swiftshader --no-first-run --user-data-dir="$WORK/chrome" \
   --remote-debugging-port=19222 "http://127.0.0.1:$PORT/?autotest=1" >/dev/null 2>&1 &
 BROWSER=$!
 

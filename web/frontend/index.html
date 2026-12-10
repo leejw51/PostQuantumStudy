@@ -3,220 +3,360 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="color-scheme" content="dark" />
 <title>pq-mcp test console</title>
 <link data-trunk rel="rust" href="Cargo.toml" data-bin="pq-web-frontend" />
+<link data-trunk rel="copy-dir" href="vendor" />
+<link data-trunk rel="copy-dir" href="assets" />
+<link data-trunk rel="copy-file" href="viz.js" />
 <style>
-  :root { color-scheme: light dark; --ok:#1a9c50; --bad:#d23b3b; --warn:#b8860b; --line:#8885; --soft:#8881; --accent:#5b6cff; }
+  :root {
+    --ground: #0B0F14; --panel: #111821; --well: #0E141B; --raised: #162231;
+    --line: #1F2A37; --line-2: #2B3B4E;
+    --text: #E6EDF3; --soft: #B6C2CF; --muted: #8B9AAB;
+    --mint: #5EEAD4; --blue: #7AA2FF; --amber: #FBBF24; --red: #F87171;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Apple SD Gothic Neo", "Noto Sans KR", "PingFang HK", "Noto Sans HK", "Microsoft JhengHei", Roboto, sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    --ease: cubic-bezier(.87, 0, .13, 1); /* exponential in/out */
+  }
   * { box-sizing: border-box; }
-  body { font: 15px/1.5 system-ui, sans-serif; margin: 0; display: grid; grid-template-columns: 220px 1fr; min-height: 100vh; }
-  nav { border-right: 1px solid var(--line); padding: 1rem .6rem; position: sticky; top: 0; height: 100vh; overflow: auto; }
-  nav h1 { font-size: 1.05rem; margin: 0 .5rem .1rem; }
-  nav small { display: block; margin: 0 .5rem 1rem; opacity: .65; }
-  nav button { display: block; width: 100%; text-align: left; border: 0; background: none; color: inherit; font: inherit; padding: .5rem .6rem; border-radius: 7px; cursor: pointer; margin: 0; }
-  nav button:hover { background: var(--soft); }
-  nav button.active { background: var(--accent); color: #fff; }
-  main { padding: 1rem 1.5rem 4rem; max-width: 980px; width: 100%; }
-  header { display: flex; flex-wrap: wrap; gap: .6rem 1rem; align-items: center; border: 1px solid var(--line); border-radius: 10px; padding: .6rem .9rem; margin-bottom: 1rem; }
-  header label { margin: 0; display: inline; }
-  h2 { font-size: 1.2rem; margin: .4rem 0 .6rem; }
-  h3 { font-size: 1rem; margin: 0 0 .4rem; }
-  section.card, .report { border: 1px solid var(--line); border-radius: 10px; padding: 1rem; margin: 1rem 0; }
-  label { display: block; font-size: .8rem; opacity: .75; margin-top: .7rem; }
-  textarea, input, select { width: 100%; font: 13px ui-monospace, Menlo, monospace; padding: .45rem; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; }
-  header select { width: auto; }
+  html { color-scheme: dark; }
+  body { margin: 0; background: var(--ground); color: var(--text); font: 15px/1.55 var(--sans); display: flex; flex-wrap: wrap; min-height: 100vh; -webkit-font-smoothing: antialiased; }
+  :focus-visible { outline: 2px solid var(--mint); outline-offset: 2px; }
+  ::selection { background: #5EEAD455; }
+
+  nav { flex: 1 1 220px; max-width: 256px; padding: 24px 14px; border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px; }
+  .brand { display: flex; align-items: center; gap: 10px; padding: 0 10px; }
+  .brand svg { flex: none; }
+  .brand b { font-size: 20px; letter-spacing: -.01em; }
+  .tagline { color: var(--muted); font-size: 13px; padding: 2px 10px 18px; }
+  nav button { display: flex; align-items: center; min-height: 42px; width: 100%; text-align: left; border: 0; background: none; color: #C9D4DF; font: inherit; padding: 9px 12px; border-radius: 9px; cursor: pointer; transition: background .35s var(--ease), color .35s var(--ease); }
+  nav button:hover { background: var(--panel); color: var(--text); }
+  nav button.active { background: var(--mint); color: var(--ground); font-weight: 600; }
+
+  main { flex: 999 1 560px; min-width: 0; max-width: 1180px; padding: 22px 32px 72px; }
+  header { display: flex; flex-wrap: wrap; gap: 12px 18px; align-items: flex-end; margin-bottom: 26px; }
+  header .field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  header .grow { flex: 1 1 auto; }
+  #busy { color: var(--muted); font-size: 12.5px; min-height: 1.2em; flex-basis: 100%; }
+
+  h1 { font-size: clamp(28px, 4vw, 40px); line-height: 1.15; letter-spacing: -.015em; margin: 0 0 10px; font-weight: 700; text-wrap: balance; }
+  h2 { font-size: 19px; margin: 0 0 12px; font-weight: 650; letter-spacing: -.005em; }
+  h3 { font-size: 16px; margin: 0 0 6px; }
+  p { margin: 0 0 12px; }
+  .lead { color: var(--soft); max-width: 70ch; font-size: 16px; margin-bottom: 22px; }
+  .dim { color: var(--muted); font-size: 13.5px; }
+
+  section.card, .report { border: 1px solid var(--line); border-radius: 16px; background: var(--panel); padding: 22px; margin: 16px 0; }
+  .note { border-color: #FBBF2455; background: #FBBF240D; color: var(--soft); font-size: 14px; }
+
+  label { display: block; font-size: 12.5px; color: var(--muted); margin: 14px 0 5px; letter-spacing: .01em; }
+  header label { margin: 0; }
+  textarea, input, select { width: 100%; font: 13px/1.5 var(--mono); padding: 10px 12px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--well); color: var(--text); transition: border-color .3s var(--ease); }
+  select { font-family: var(--sans); font-size: 14px; min-height: 42px; }
+  textarea:hover, input:hover, select:hover { border-color: #3D5067; }
+  header select { width: auto; max-width: 100%; }
   textarea { resize: vertical; }
-  button { font: inherit; padding: .42rem .9rem; border-radius: 6px; border: 1px solid var(--line); cursor: pointer; margin: .6rem .4rem 0 0; background: var(--soft); color: inherit; }
-  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-  button.danger { color: var(--bad); }
-  button:disabled { opacity: .5; cursor: wait; }
+  ::placeholder { color: #6B7A8C; }
+
+  button { font: inherit; }
+  .btn { min-height: 42px; padding: 9px 16px; border-radius: 10px; border: 1px solid var(--line-2); cursor: pointer; margin: 12px 8px 0 0; background: var(--raised); color: var(--text); transition: transform .45s var(--ease), background .35s var(--ease), border-color .35s var(--ease); }
+  .btn:hover { border-color: var(--mint); }
+  .btn:active { transform: scale(.97); }
+  .btn.primary { background: var(--mint); border-color: var(--mint); color: var(--ground); font-weight: 600; }
+  .btn.primary:hover { background: #99F6E4; }
+  .btn.danger { color: #FCA5A5; }
+  .btn.small { min-height: 34px; padding: 5px 11px; margin: 2px 4px 2px 0; font-size: 13.5px; }
+  button:disabled { opacity: .55; cursor: wait; }
+
   .page { display: none; } .page.active { display: block; }
-  .badge { display: inline-block; font-size: .72rem; font-weight: 700; padding: .1rem .5rem; border-radius: 99px; border: 1px solid currentColor; vertical-align: middle; }
-  .ok { color: var(--ok); } .bad { color: var(--bad); } .warn { color: var(--warn); }
-  .res { font-weight: 600; margin-top: .6rem; white-space: pre-wrap; }
-  .note { border-color: var(--warn); background: #d9a40014; font-size: .9rem; }
-  table { border-collapse: collapse; width: 100%; font-size: .88rem; }
-  th, td { text-align: left; padding: .35rem .5rem; border-bottom: 1px solid var(--line); vertical-align: top; }
-  code, .mono { font: 12.5px ui-monospace, Menlo, monospace; word-break: break-all; }
-  pre { font: 12.5px/1.45 ui-monospace, Menlo, monospace; white-space: pre-wrap; word-break: break-word; background: var(--soft); padding: .7rem; border-radius: 8px; max-height: 420px; overflow: auto; margin: .6rem 0 0; }
-  ul.steps { list-style: none; padding: 0; margin: .5rem 0; }
-  ul.steps li { padding: .4rem .6rem; border-left: 3px solid var(--line); margin: .35rem 0; font-size: .9rem; }
-  ul.steps li.ok { border-color: var(--ok); color: inherit; } ul.steps li.bad { border-color: var(--bad); color: inherit; } ul.steps li.info { border-color: var(--warn); }
-  .lesson { font-size: .9rem; opacity: .85; margin: .4rem 0 0; }
-  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 0 1rem; }
-  small.dim { opacity: .65; }
-  @media (max-width: 760px) { body { grid-template-columns: 1fr; } nav { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--line); } .row { grid-template-columns: 1fr; } }
+  .badge { display: inline-block; font-size: 12px; font-weight: 650; padding: 3px 11px; border-radius: 99px; border: 1px solid currentColor; vertical-align: middle; white-space: nowrap; }
+  .ok { color: var(--mint); } .bad { color: #FCA5A5; } .warn { color: var(--amber); }
+  .res { font-weight: 600; margin-top: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .res:empty { display: none; }
+
+  .table-scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; margin: 12px 0; }
+  section.card > .table-scroll, #wallet-list .table-scroll { background: var(--well); }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  tr:last-child > td { border-bottom: 0; }
+  th { font-size: 12px; font-weight: 600; color: var(--muted); letter-spacing: .04em; text-transform: uppercase; white-space: nowrap; }
+  code, .mono { font: 12.5px var(--mono); overflow-wrap: anywhere; }
+  code { background: var(--well); border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; }
+  pre { font: 12.5px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; background: var(--well); border: 1px solid var(--line); padding: 14px; border-radius: 12px; max-height: 440px; overflow: auto; margin: 12px 0 0; }
+  pre:empty { display: none; }
+  .row { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 0 16px; }
+
+  /* hero */
+  .hero { position: relative; overflow: hidden; border: 1px solid var(--line); border-radius: 20px; padding: 44px 36px; min-height: 260px; background: #020611 url(assets/hero-lattice.jpg) right center / cover no-repeat; display: flex; flex-direction: column; justify-content: center; }
+  .hero > * { position: relative; max-width: 34rem; }
+  .hero::before { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, #020611 30%, #02061100 75%); max-width: none; }
+  .hero .lead { margin: 0; color: #D3DCE6; }
+  .page-head { display: flex; gap: 20px; align-items: center; margin-bottom: 6px; }
+  .page-head img { width: 92px; height: 92px; border-radius: 18px; border: 1px solid var(--line); object-fit: cover; flex: none; }
+  .page-head .lead { margin: 0; }
+  .banner { height: 150px; border-radius: 16px; border: 1px solid var(--line); background: #020611 url(assets/channel.jpg) center 48% / cover no-repeat; margin-bottom: 20px; }
+
+  /* 3D stage */
+  .stage { position: relative; border: 1px solid var(--line); border-radius: 18px; background: #070B11; overflow: hidden; margin: 18px 0 14px; height: clamp(280px, 38vw, 400px); }
+  .stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: pan-y; }
+  .stage.static canvas { display: none; }
+  .stage.static { background: #020611 url(assets/channel.jpg) center / cover no-repeat; }
+  .stage .tag { position: absolute; top: 14px; font: 12px var(--mono); color: var(--muted); padding: 4px 9px; border: 1px solid var(--line); border-radius: 7px; background: #0B0F14CC; }
+  .stage .tag.l { left: 14px; color: var(--mint); } .stage .tag.r { right: 14px; color: #A9C1FF; }
+  .stage .tag.m { left: 50%; top: 14px; transform: translateX(-50%); color: var(--amber); }
+  #viz-caption { position: absolute; left: 14px; right: 14px; bottom: 12px; padding: 9px 13px; border-radius: 10px; background: #0B0F14E6; border: 1px solid var(--line); font-size: 13.5px; color: var(--soft); min-height: 40px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+
+  .demo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(158px, 1fr)); gap: 10px; margin: 14px 0 4px; }
+  .demo { display: flex; flex-direction: column; gap: 5px; align-items: flex-start; text-align: left; min-height: 92px; padding: 14px; border-radius: 13px; background: var(--panel); border: 1px solid var(--line); color: var(--text); cursor: pointer; transition: transform .5s var(--ease), border-color .35s var(--ease), background .35s var(--ease); }
+  .demo:hover { border-color: var(--mint); transform: translateY(-3px); background: var(--raised); }
+  .demo .tagline2 { font: 12px var(--mono); color: var(--muted); }
+  .demo b { font-size: 15.5px; font-weight: 650; }
+  .demo.all { background: var(--mint); border-color: var(--mint); color: var(--ground); justify-content: center; }
+  .demo.all:hover { background: #99F6E4; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: flex-end; }
+  .toolbar .field { flex: 1 1 280px; max-width: 460px; }
+  .toolbar label { margin-top: 0; }
+
+  .report h3 { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; font-size: 17px; margin-bottom: 10px; }
+  .report h3 small { font-weight: 400; }
+  ul.steps { list-style: none; padding: 0; margin: 12px 0; display: flex; flex-direction: column; gap: 8px; }
+  ul.steps li { padding: 11px 14px 11px 16px; border-radius: 10px; background: var(--well); border: 1px solid var(--line); font-size: 14px; position: relative; overflow-wrap: anywhere; }
+  ul.steps li::before { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px; border-radius: 3px; background: var(--line-2); }
+  ul.steps li.ok::before { background: var(--mint); } ul.steps li.bad::before { background: var(--red); } ul.steps li.info::before { background: var(--amber); }
+  ul.steps li.ok, ul.steps li.bad, ul.steps li.info { color: var(--text); }
+  ul.steps li .saw { display: block; font: 12.5px var(--mono); color: var(--muted); margin-top: 3px; }
+  ul.steps button.step { all: unset; display: block; width: 100%; cursor: pointer; }
+  ul.steps li.playing { border-color: var(--amber); background: #1B1A12; }
+  .lesson { font-size: 14px; color: var(--soft); margin: 0; }
+
+  .doc-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin: 18px 0; }
+  .doc-card { display: flex; flex-direction: column; gap: 6px; padding: 18px; border-radius: 14px; background: var(--panel); border: 1px solid var(--line); }
+  .doc-card .n { font: 12px var(--mono); color: var(--mint); }
+  .doc-card b { font-size: 15.5px; line-height: 1.35; }
+  .doc-card p { color: var(--muted); font-size: 13.5px; margin: 0; flex: 1; }
+  .doc-card .btn { margin: 8px 0 0; align-self: flex-start; }
+  #doc-body { border: 1px solid var(--line); border-radius: 16px; background: var(--panel); padding: 8px 26px 26px; }
+  #doc-body:empty { display: none; }
+  #doc-body h2 { font-size: 26px; margin: 26px 0 10px; }
+  #doc-body h3 { font-size: 19px; margin: 30px 0 10px; padding-top: 18px; border-top: 1px solid var(--line); scroll-margin-top: 16px; }
+  #doc-body h4 { font-size: 15.5px; margin: 20px 0 8px; scroll-margin-top: 16px; }
+  #doc-body p, #doc-body li { color: var(--soft); max-width: 78ch; }
+  #doc-body table { min-width: 640px; }
+
+  @media (max-width: 760px) {
+    nav { max-width: none; border-right: 0; border-bottom: 1px solid var(--line); flex-direction: row; flex-wrap: wrap; padding: 14px; }
+    .brand, .tagline { flex-basis: 100%; } .tagline { padding-bottom: 8px; }
+    nav button { width: auto; }
+    main { padding: 18px 16px 56px; }
+    .hero { padding: 30px 22px; } .hero::before { background: #020611B3; }
+    .page-head img { display: none; }
+  }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+  html.still * { transition: none !important; }
 </style>
 </head>
 <body>
-<nav>
-  <h1>pq-mcp</h1>
-  <small>post-quantum MCP test console</small>
-  <button data-action="nav" data-arg="overview" class="active">Overview</button>
-  <button data-action="nav" data-arg="wallets">Wallets</button>
-  <button data-action="nav" data-arg="sign">Sign &amp; verify</button>
-  <button data-action="nav" data-arg="envelope">Hybrid envelope</button>
-  <button data-action="nav" data-arg="crack">Crack assumptions</button>
-  <button data-action="nav" data-arg="usecase">Best use case</button>
-  <button data-action="nav" data-arg="inspector">MCP inspector</button>
-  <button data-action="nav" data-arg="selftest">Self-test</button>
+<nav aria-label="Sections">
+  <div class="brand">
+    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#5EEAD4" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M12 2l8 4v6c0 5-3.4 8.3-8 10-4.6-1.700-8-5-8-10V6l8-4z"/><path d="M8 9l4-2 4 2v4l-4 2-4-2V9zM12 7v8M8 9l8 4M16 9l-8 4" stroke-width="1"/></svg>
+    <b>pq-mcp</b>
+  </div>
+  <div class="tagline" data-i18n="tagline"></div>
+  <button data-action="nav" data-arg="overview" class="active" data-i18n="nav.overview"></button>
+  <button data-action="nav" data-arg="wallets" data-i18n="nav.wallets"></button>
+  <button data-action="nav" data-arg="sign" data-i18n="nav.sign"></button>
+  <button data-action="nav" data-arg="envelope" data-i18n="nav.envelope"></button>
+  <button data-action="nav" data-arg="crack" data-i18n="nav.crack"></button>
+  <button data-action="nav" data-arg="docs" data-i18n="nav.docs"></button>
+  <button data-action="nav" data-arg="usecase" data-i18n="nav.usecase"></button>
+  <button data-action="nav" data-arg="inspector" data-i18n="nav.inspector"></button>
+  <button data-action="nav" data-arg="selftest" data-i18n="nav.selftest"></button>
 </nav>
 <main>
   <header>
-    <span><label for="transport">Transport to the MCP server</label>
+    <div class="field"><label for="transport" data-i18n="hdr.transport"></label>
       <select id="transport">
-        <option value="pq">pq — hybrid post-quantum channel (TCP)</option>
-        <option value="http">http — Streamable HTTP (plaintext)</option>
-        <option value="stdio">stdio — child process (plaintext pipe)</option>
-      </select></span>
-    <span id="protection" class="badge">…</span>
-    <span><label for="wallet">Wallet</label> <select id="wallet"><option value="">(none yet)</option></select></span>
-    <small id="busy" class="dim"></small>
+        <option value="pq" data-i18n="opt.pq"></option>
+        <option value="http" data-i18n="opt.http"></option>
+        <option value="stdio" data-i18n="opt.stdio"></option>
+      </select></div>
+    <div class="field" style="padding-bottom: 9px"><span id="protection" class="badge">…</span></div>
+    <div class="field"><label for="wallet" data-i18n="hdr.wallet"></label> <select id="wallet"><option value="">…</option></select></div>
+    <div class="grow"></div>
+    <div class="field"><label for="lang" data-i18n="hdr.language"></label>
+      <select id="lang">
+        <option value="en">English</option>
+        <option value="ko">한국어</option>
+        <option value="yue">廣東話</option>
+      </select></div>
+    <div id="busy" role="status"></div>
   </header>
 
   <div id="page-overview" class="page active">
-    <h2>Overview</h2>
-    <section class="card note">
-      <b>Study project.</b> Browser → this backend → MCP server. Only the <code>pq</code> transport is
-      quantum-safe in transit; stdio and HTTP are plaintext (assumption A3). The wallet address looks like an EVM
-      address but is an ML-DSA-87 key hash: it cannot sign chain transactions and funds sent to it are lost.
-    </section>
-    <section class="card"><h3>Backend and transports</h3><div id="status">loading…</div></section>
-    <section class="card"><h3>pq_info over the selected transport</h3>
-      <button data-action="info" class="primary">Call pq_info</button><pre id="info"></pre></section>
-    <section class="card"><h3>Layer 1 note</h3>
-      <button data-action="chain-note">Call chain_note</button><pre id="chain-note"></pre></section>
+    <div class="hero">
+      <h1 data-i18n="ov.title"></h1>
+      <p class="lead" data-i18n="ov.lead"></p>
+    </div>
+    <section class="card note" data-i18n="ov.note"></section>
+    <section class="card"><h2 data-i18n="ov.backend"></h2><div id="status" data-i18n="loading"></div></section>
+    <section class="card"><h2 data-i18n="ov.info"></h2>
+      <button class="btn primary" data-action="info" data-i18n="ov.info.btn"></button><pre id="info"></pre></section>
+    <section class="card"><h2 data-i18n="ov.chain"></h2>
+      <button class="btn" data-action="chain-note" data-i18n="ov.chain.btn"></button><pre id="chain-note"></pre></section>
   </div>
 
   <div id="page-wallets" class="page">
-    <h2>Wallets</h2>
+    <h1 data-i18n="nav.wallets"></h1>
     <section class="card">
-      <h3>Create a random wallet</h3>
-      <label for="new-label">Label (optional)</label><input id="new-label" placeholder="alice" />
-      <button data-action="wallet-create" class="primary">Create random wallet</button>
+      <h2 data-i18n="w.create"></h2>
+      <label for="new-label" data-i18n="w.label"></label><input id="new-label" placeholder="alice" />
+      <button class="btn primary" data-action="wallet-create" data-i18n="w.create.btn"></button>
       <div id="wallet-msg" class="res"></div>
     </section>
     <section class="card">
-      <h3>Persisted wallets <small class="dim" id="data-dir"></small></h3>
-      <button data-action="wallet-refresh">Refresh</button>
+      <h2><span data-i18n="w.list"></span> <small class="dim" id="data-dir"></small></h2>
+      <button class="btn" data-action="wallet-refresh" data-i18n="w.refresh"></button>
       <div id="wallet-list"></div>
-      <label for="mnemonic">Exported mnemonic (secret)</label>
-      <textarea id="mnemonic" rows="2" readonly placeholder="click Export on a wallet"></textarea>
+      <label for="mnemonic" data-i18n="w.mnemonic"></label>
+      <textarea id="mnemonic" rows="2" readonly data-i18n-ph="w.mnemonic.ph"></textarea>
     </section>
     <section class="card">
-      <h3>Import</h3>
-      <label for="import-mnemonic">24-word mnemonic</label><textarea id="import-mnemonic" rows="2" spellcheck="false"></textarea>
-      <label for="import-label">Label (optional)</label><input id="import-label" />
-      <button data-action="wallet-import">Import</button>
+      <h2 data-i18n="w.import"></h2>
+      <label for="import-mnemonic" data-i18n="w.import.words"></label><textarea id="import-mnemonic" rows="2" spellcheck="false"></textarea>
+      <label for="import-label" data-i18n="w.label"></label><input id="import-label" />
+      <button class="btn" data-action="wallet-import" data-i18n="w.import"></button>
       <div id="import-msg" class="res"></div>
     </section>
   </div>
 
   <div id="page-sign" class="page">
-    <h2>Sign &amp; verify (ML-DSA-87)</h2>
+    <h1 data-i18n="s.title"></h1>
     <section class="card">
-      <h3>1 · Sign with the selected wallet</h3>
-      <label for="message">Message</label><textarea id="message" rows="2">Hello, post-quantum world!</textarea>
-      <button data-action="sign" class="primary">Sign message</button> <small id="sign-time" class="dim"></small>
+      <h2 data-i18n="s.step1"></h2>
+      <label for="message" data-i18n="s.message"></label><textarea id="message" rows="2">Hello, post-quantum world!</textarea>
+      <button class="btn primary" data-action="sign" data-i18n="s.sign.btn"></button> <small id="sign-time" class="dim"></small>
       <div id="sign-msg" class="res"></div>
     </section>
     <section class="card">
-      <h3>2 · Verify</h3>
-      <small class="dim">Edit anything below (one letter of the message, one hex digit of the signature, the address) and verify
-      again to see it fail. ML-DSA has no ecrecover: the verifier needs the public key and checks that it hashes to the address.</small>
-      <label for="v-message">Message</label><textarea id="v-message" rows="2"></textarea>
-      <label for="v-address">Claimed address</label><input id="v-address" spellcheck="false" />
-      <label for="v-pubkey">Public key (hex, 2592 bytes)</label><textarea id="v-pubkey" rows="3" spellcheck="false"></textarea>
-      <label for="v-signature">Signature (hex, 4627 bytes)</label><textarea id="v-signature" rows="5" spellcheck="false"></textarea>
-      <button data-action="verify" class="primary">Verify</button>
-      <button data-action="tamper-message">Tamper: change the message</button>
-      <button data-action="tamper-signature">Tamper: flip a signature digit</button>
+      <h2 data-i18n="s.step2"></h2>
+      <p class="dim" data-i18n="s.hint"></p>
+      <label for="v-message" data-i18n="s.message"></label><textarea id="v-message" rows="2"></textarea>
+      <label for="v-address" data-i18n="s.address"></label><input id="v-address" spellcheck="false" />
+      <label for="v-pubkey" data-i18n="s.pubkey"></label><textarea id="v-pubkey" rows="3" spellcheck="false"></textarea>
+      <label for="v-signature" data-i18n="s.signature"></label><textarea id="v-signature" rows="5" spellcheck="false"></textarea>
+      <button class="btn primary" data-action="verify" data-i18n="s.verify.btn"></button>
+      <button class="btn" data-action="tamper-message" data-i18n="s.tamper.msg"></button>
+      <button class="btn" data-action="tamper-signature" data-i18n="s.tamper.sig"></button>
       <div id="verify-msg" class="res"></div>
     </section>
   </div>
 
   <div id="page-envelope" class="page">
-    <h2>Hybrid envelope (secp256k1 ECDH + ML-KEM-1024)</h2>
+    <h1 data-i18n="e.title"></h1>
     <section class="card">
-      <small class="dim">Encrypts a secret to a wallet. The key is derived from both shared secrets, so the envelope holds
-      unless both ECDH and ML-KEM are broken.</small>
-      <label for="e-recipient">Recipient (wallet label, address, or hex encryption key) — defaults to the selected wallet</label>
+      <p class="dim" data-i18n="e.hint"></p>
+      <label for="e-recipient" data-i18n="e.recipient"></label>
       <input id="e-recipient" spellcheck="false" />
-      <div class="row"><div><label for="e-context">Context (bound into the envelope)</label><input id="e-context" value="room-42:1" /></div>
-      <div><label for="e-secret">Secret</label><input id="e-secret" value="my secret room key" /></div></div>
-      <button data-action="seal" class="primary">Seal</button>
-      <label for="e-envelope">Envelope (hex)</label><textarea id="e-envelope" rows="5" spellcheck="false"></textarea>
-      <button data-action="open">Open with the selected wallet</button>
+      <div class="row"><div><label for="e-context" data-i18n="e.context"></label><input id="e-context" value="room-42:1" /></div>
+      <div><label for="e-secret" data-i18n="e.secret"></label><input id="e-secret" value="my secret room key" /></div></div>
+      <button class="btn primary" data-action="seal" data-i18n="e.seal"></button>
+      <label for="e-envelope" data-i18n="e.envelope"></label><textarea id="e-envelope" rows="5" spellcheck="false"></textarea>
+      <button class="btn" data-action="open" data-i18n="e.open"></button>
       <div id="envelope-msg" class="res"></div>
     </section>
   </div>
 
   <div id="page-crack" class="page">
-    <h2>Crack the security assumptions</h2>
-    <section class="card">
-      <small class="dim">Each button plays the attacker against the real handshake and record code. <b>Live</b>: this backend
-      attacks the running PQ listener over TCP. <b>In-process</b>: the MCP tool <code>crack_run</code> attacks a throwaway server
-      inside the MCP server (called over the selected transport). "Classical" is an explanation: no quantum computer is used.</small>
-      <label for="crack-mode">Target</label>
-      <select id="crack-mode"><option value="live">Live PQ listener (backend is the attacker)</option><option value="tool">In-process, via the crack_run MCP tool</option></select>
-      <div>
-        <button data-action="crack" data-arg="all" class="primary">Run all</button>
-        <button data-action="crack" data-arg="downgrade">Downgrade</button>
-        <button data-action="crack" data-arg="mitm">Man in the middle</button>
-        <button data-action="crack" data-arg="replay">Replay</button>
-        <button data-action="crack" data-arg="tamper">Tamper</button>
-        <button data-action="crack" data-arg="reorder">Reorder</button>
-        <button data-action="crack" data-arg="classical">Classical (explained)</button>
-      </div>
-      <div id="crack-summary" class="res"></div>
-    </section>
+    <div class="page-head">
+      <img src="assets/shield.jpg" alt="" />
+      <div><h1 data-i18n="c.title"></h1><p class="lead" data-i18n="c.lead"></p></div>
+    </div>
+    <div class="stage" id="stage">
+      <canvas id="viz" aria-hidden="true"></canvas>
+      <span class="tag l" data-i18n="c.client"></span>
+      <span class="tag r" data-i18n="c.server"></span>
+      <span class="tag m" data-i18n="c.attacker"></span>
+      <div id="viz-caption" role="status" data-i18n="c.viz.idle"></div>
+    </div>
+    <div class="toolbar">
+      <div class="field"><label for="crack-mode" data-i18n="c.mode"></label>
+        <select id="crack-mode"><option value="live" data-i18n="c.mode.live"></option><option value="tool" data-i18n="c.mode.tool"></option></select></div>
+    </div>
+    <div class="demo-grid">
+      <button class="demo all" data-action="crack" data-arg="all"><b data-i18n="c.all"></b></button>
+      <button class="demo" data-action="crack" data-arg="downgrade"><span class="tagline2">A8 · A1</span><b data-i18n="d.downgrade"></b></button>
+      <button class="demo" data-action="crack" data-arg="mitm"><span class="tagline2">A2 · A8</span><b data-i18n="d.mitm"></b></button>
+      <button class="demo" data-action="crack" data-arg="replay"><span class="tagline2">A7</span><b data-i18n="d.replay"></b></button>
+      <button class="demo" data-action="crack" data-arg="tamper"><span class="tagline2">A4</span><b data-i18n="d.tamper"></b></button>
+      <button class="demo" data-action="crack" data-arg="reorder"><span class="tagline2">A7</span><b data-i18n="d.reorder"></b></button>
+      <button class="demo" data-action="crack" data-arg="canonical"><span class="tagline2">ABEL-001</span><b data-i18n="d.canonical"></b></button>
+      <button class="demo" data-action="crack" data-arg="classical"><span class="tagline2">A1</span><b data-i18n="d.classical"></b></button>
+    </div>
+    <div id="crack-summary" class="res"></div>
+    <p class="dim" data-i18n="c.note" style="margin-top: 12px"></p>
     <div id="crack-reports"></div>
-    <section class="card"><h3>Assumptions table and canonical-encoding audit (SECURITY.md)</h3>
-      <button data-action="security">Read pq://security/assumptions</button><pre id="security"></pre></section>
+    <section class="card"><h2 data-i18n="c.table"></h2>
+      <button class="btn" data-action="doc" data-arg="security" data-i18n="c.table.btn"></button></section>
+  </div>
+
+  <div id="page-docs" class="page">
+    <h1 data-i18n="doc.title"></h1>
+    <p class="lead" data-i18n="doc.lead"></p>
+    <div class="doc-cards">
+      <div class="doc-card"><span class="n">01 · SECURITY.md</span><b data-i18n="doc.c1"></b><p data-i18n="doc.c1.d"></p>
+        <button class="btn small" data-action="doc" data-arg="security" data-i18n="doc.open"></button></div>
+      <div class="doc-card"><span class="n">02 · crack_run</span><b data-i18n="doc.c2"></b><p data-i18n="doc.c2.d"></p>
+        <button class="btn small" data-action="nav" data-arg="crack" data-i18n="doc.run"></button></div>
+      <div class="doc-card"><span class="n">03 · SPEC.md §6, §8</span><b data-i18n="doc.c3"></b><p data-i18n="doc.c3.d"></p>
+        <button class="btn small" data-action="doc" data-arg="spec:6" data-i18n="doc.open"></button></div>
+      <div class="doc-card"><span class="n">04 · SPEC.md §10, §11</span><b data-i18n="doc.c4"></b><p data-i18n="doc.c4.d"></p>
+        <button class="btn small" data-action="doc" data-arg="spec:10" data-i18n="doc.open"></button></div>
+      <div class="doc-card"><span class="n">05 · WORKLOG.md</span><b data-i18n="doc.c5"></b><p data-i18n="doc.c5.d"></p>
+        <button class="btn small" data-action="doc" data-arg="worklog" data-i18n="doc.open"></button></div>
+    </div>
+    <p class="dim" id="doc-hint" data-i18n="doc.pick"></p>
+    <div id="doc-body"></div>
   </div>
 
   <div id="page-usecase" class="page">
-    <h2>Best use case: an agent's signing key that outlives quantum computers</h2>
+    <h1 data-i18n="u.title"></h1>
+    <div class="banner" role="img" aria-label=""></div>
     <section class="card">
-      <p>An AI agent calls tools on a remote MCP server. Two things about that traffic have a long life:</p>
-      <ol>
-        <li><b>Confidentiality.</b> Tool inputs and outputs (keys, wallet data, private prompts) recorded today can be
-        decrypted once X25519 falls. Use the <code>pq</code> transport: the session key needs ML-KEM <i>and</i> X25519.</li>
-        <li><b>Authenticity.</b> A statement the agent signs today ("I approved transfer 42") must still be attributable in ten
-        years. An ECDSA signature will be forgeable; an ML-DSA-87 signature is not known to be.</li>
-      </ol>
-      <p>Run the scenario below: it uses the selected transport and wallet.</p>
-      <label for="uc-statement">Statement the agent attests to</label>
+      <p data-i18n="u.p1"></p>
+      <ol style="color: var(--soft)"><li data-i18n="u.li1"></li><li data-i18n="u.li2"></li></ol>
+      <p data-i18n="u.p2"></p>
+      <label for="uc-statement" data-i18n="u.statement"></label>
       <input id="uc-statement" value="agent-7 approved transfer #42 of 10 units to bob" />
-      <button data-action="usecase" class="primary">Run scenario</button>
+      <button class="btn primary" data-action="usecase" data-i18n="u.run"></button>
       <ul id="usecase-steps" class="steps"></ul>
     </section>
   </div>
 
   <div id="page-inspector" class="page">
-    <h2>MCP inspector</h2>
+    <h1 data-i18n="i.title"></h1>
     <section class="card">
-      <button data-action="list" data-arg="tools/list">tools/list</button>
-      <button data-action="list" data-arg="resources/list">resources/list</button>
-      <button data-action="list" data-arg="resources/templates/list">resources/templates/list</button>
-      <button data-action="list" data-arg="prompts/list">prompts/list</button>
+      <button class="btn" data-action="list" data-arg="tools/list">tools/list</button>
+      <button class="btn" data-action="list" data-arg="resources/list">resources/list</button>
+      <button class="btn" data-action="list" data-arg="resources/templates/list">resources/templates/list</button>
+      <button class="btn" data-action="list" data-arg="prompts/list">prompts/list</button>
       <div id="listing"></div>
     </section>
     <section class="card">
-      <h3>Raw JSON-RPC</h3>
-      <div class="row"><div><label for="raw-method">Method</label><input id="raw-method" value="tools/call" /></div>
-      <div><label for="raw-params">Params (JSON)</label><textarea id="raw-params" rows="3">{"name":"pq_info","arguments":{}}</textarea></div></div>
-      <button data-action="raw" class="primary">Send</button>
-      <label>Response</label><pre id="raw-out"></pre>
-      <label>Notifications received (logging, progress, list changes)</label><pre id="raw-notes"></pre>
+      <h2 data-i18n="i.raw"></h2>
+      <div class="row"><div><label for="raw-method" data-i18n="i.method"></label><input id="raw-method" value="tools/call" /></div>
+      <div><label for="raw-params" data-i18n="i.params"></label><textarea id="raw-params" rows="3">{"name":"pq_info","arguments":{}}</textarea></div></div>
+      <button class="btn primary" data-action="raw" data-i18n="i.send"></button>
+      <label data-i18n="i.response"></label><pre id="raw-out"></pre>
+      <label data-i18n="i.notes"></label><pre id="raw-notes"></pre>
     </section>
   </div>
 
   <div id="page-selftest" class="page">
-    <h2>Self-test</h2>
+    <h1 data-i18n="t.title"></h1>
     <section class="card">
-      <small class="dim">The backend runs the same 47-point conformance checklist as <code>pq-cli selftest</code> against the MCP
-      server over the selected transport. It creates and deletes two wallets.</small><br />
-      <button data-action="selftest" class="primary">Run self-test</button>
+      <p class="dim" data-i18n="t.hint"></p>
+      <button class="btn primary" data-action="selftest" data-i18n="t.run"></button>
       <div id="selftest-summary" class="res"></div>
       <div id="selftest-list"></div>
     </section>
@@ -224,5 +364,7 @@
 
   <pre id="autotest" hidden></pre>
 </main>
+<script src="vendor/motion.js"></script>
+<script type="module" src="viz.js"></script>
 </body>
 </html>

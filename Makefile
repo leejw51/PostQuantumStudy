@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help start end mcp cli build test check fmt demo crack selftest serve web web-build web-autotest clean
+.PHONY: help start end mcp cli build test check fmt demo crack selftest serve web web-build web-autotest assets clean
 
 CHROME ?= /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
 
@@ -9,7 +9,7 @@ help: ## Show this help
 RUN := .run
 WEB_ADDR ?= 127.0.0.1:8080
 
-start: build web-build ## Start the web console in the background (http://$(WEB_ADDR))
+start: build web-build ## Start the web console in the background (http://127.0.0.1:8080, or WEB_ADDR=host:port)
 	@mkdir -p $(RUN)
 	@if [ -f $(RUN)/web.pid ] && kill -0 "$$(cat $(RUN)/web.pid)" 2>/dev/null; then \
 	  echo "already running (pid $$(cat $(RUN)/web.pid)): http://$(WEB_ADDR)"; \
@@ -46,7 +46,9 @@ check: ## Quality gates: fmt, clippy -D warnings, tests
 	cargo fmt --all --check
 	cd web/frontend && cargo fmt --check
 	cargo clippy --workspace --all-targets -- -D warnings
+	cd web/frontend && cargo clippy --target wasm32-unknown-unknown -- -D warnings
 	cargo test --workspace
+	cd web/frontend && cargo test
 
 fmt: ## Format everything
 	cargo fmt --all
@@ -76,3 +78,6 @@ web-autotest: build web-build ## Drive the real page in headless Chrome and prin
 clean: ## Remove build output
 	cargo clean
 	cd web/frontend && cargo clean
+
+assets: ## Regenerate the page's images with xAI (needs XAI_API_KEY; prompts are saved next to each image)
+	web/gen-assets.sh

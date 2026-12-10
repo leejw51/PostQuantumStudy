@@ -16,7 +16,7 @@ serde_json = "1"
 web-sys = { version = "0.3", features = [
   "Window", "Document", "Element", "HtmlElement", "HtmlInputElement", "HtmlTextAreaElement",
   "HtmlSelectElement", "Request", "RequestInit", "Response", "Headers", "Event", "EventTarget",
-  "MouseEvent", "Location", "DomTokenList", "Node", "NodeList", "console",
+  "MouseEvent", "Location", "DomTokenList", "Node", "NodeList", "console", "Storage", "Navigator", "CssStyleDeclaration",
 ] }
 
 [profile.release]
