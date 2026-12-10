@@ -329,9 +329,9 @@ const T = {
   "th.project": ["This project", "이 프로젝트", "呢個項目"],
   "h6": ["6. Limits", "6. 한계", "6. 限制"],
   "lim.1": [
-    "**Not proven.** That lattice problems are hard is a belief backed by decades of failed attacks. So this project is hybrid: if lattices fall, X25519 still holds, and if X25519 falls, ML-KEM still holds.",
-    "**증명된 것이 아닙니다.** 격자 문제가 어렵다는 것은 수십 년간 공격이 실패했다는 데 근거한 믿음입니다. 그래서 이 프로젝트는 하이브리드입니다. 격자가 깨져도 X25519가, X25519가 깨져도 ML-KEM이 남습니다.",
-    "**未被證明。** 晶格問題難，係靠幾十年嚟啲攻擊都失敗而嚟嘅信念。所以呢個項目用混合式：晶格冧咗仲有 X25519，X25519 冧咗仲有 ML-KEM。"],
+    "**Not proven.** That lattice problems are hard is a belief backed by decades of failed attacks. So the channel and the envelope here are hybrid: if lattices fall, the classical half still holds, and if that falls, ML-KEM still holds. The wallet signature is not hybrid: it is ML-DSA alone, and a lattice break would forge it.",
+    "**증명된 것이 아닙니다.** 격자 문제가 어렵다는 것은 수십 년간 공격이 실패했다는 데 근거한 믿음입니다. 그래서 이 프로젝트의 채널과 봉투는 하이브리드입니다. 격자가 깨져도 고전 암호 쪽이, 고전 암호가 깨져도 ML-KEM이 남습니다. 지갑 서명은 하이브리드가 아닙니다. ML-DSA만 쓰므로 격자가 깨지면 위조될 수 있습니다.",
+    "**未被證明。** 晶格問題難，係靠幾十年嚟啲攻擊都失敗而嚟嘅信念。所以呢個項目嘅通道同信封用混合式：晶格冧咗仲有傳統嗰一半，傳統嗰一半冧咗仲有 ML-KEM。錢包簽名就唔係混合式：只用 ML-DSA，晶格一冧就可以被偽造。"],
   "lim.2": [
     "**Implementations leak in other ways.** Safe mathematics does not stop timing or power measurements from revealing a key.",
     "**구현은 다른 경로로 샐 수 있습니다.** 수학이 안전해도 실행 시간이나 전력 측정으로 키가 드러나는 것을 막지는 못합니다.",
