@@ -47,22 +47,30 @@ function tween(seconds, onUpdate) {
 }
 
 /** Animate DOM elements in (page changes, new report cards). */
-function enter(elements, { y = 14, stagger = 0.05, duration = 0.7 } = {}) {
+/** Damped springs, the way a phone's interface moves. */
+const SPRING = {
+  // settles without overshoot: pages, panels
+  smooth: { type: "spring", stiffness: 260, damping: 28, mass: 1 },
+  // a small overshoot: the menu highlight, things that travel
+  snappy: { type: "spring", stiffness: 420, damping: 30, mass: 1 },
+  // a visible bounce: letting go of a button
+  bouncy: { type: "spring", stiffness: 520, damping: 16, mass: 1 },
+};
+
+function enter(elements, { y = 22, stagger = 0.045, duration = 0.6 } = {}) {
   const list = Array.from(elements || []);
   const m = motion();
   if (!list.length || reduced() || !m || !m.animate) return;
   list.forEach((el, i) => {
     const delay = Math.min(i, 8) * stagger;
-    m.animate(
-      el,
-      { opacity: [0, 1], transform: [`translateY(${y}px) scale(.985)`, "translateY(0px) scale(1)"] },
-      { duration, delay, ease: expoInOut },
-    );
+    // Fade on the exponential curve; rise and grow on a spring.
+    m.animate(el, { opacity: [0, 1] }, { duration, delay, ease: expoInOut });
+    m.animate(el, { y: [y, 0], scale: [0.96, 1] }, { ...SPRING.smooth, delay });
     // Whatever happens to the animation, the content must end up visible.
     setTimeout(() => {
       el.style.opacity = "";
       el.style.transform = "";
-    }, (duration + delay) * 1000 + 120);
+    }, (Math.max(duration, 0.9) + delay) * 1000 + 150);
   });
 }
 
@@ -325,27 +333,54 @@ async function copy(text) {
   }
 }
 
-/** Slide the highlight pill to the active nav item. */
+/** Slide the highlight pill to the active menu item, on a spring. Works for
+ *  the menu at the side (moves down) and along the top (moves across). */
 function moveIndicator(animate = true) {
   const pill = document.querySelector(".navs .ind");
   const active = document.querySelector(".navs button.active");
   if (!pill || !active || getComputedStyle(pill).display === "none") return;
-  const to = active.offsetTop;
-  const from = pill._y ?? to;
-  pill._y = to;
+  const to = { x: active.offsetLeft, y: active.offsetTop, width: active.offsetWidth, height: active.offsetHeight };
   pill.style.opacity = "1";
-  pill._run = (pill._run || 0) + 1;
-  const run = pill._run;
-  if (!animate || from === to) {
-    pill.style.transform = `translateY(${to}px)`;
+  const m = motion();
+  if (pill._anim) pill._anim.stop();
+  if (!animate || reduced() || !m || !m.animate || !pill._placed) {
+    pill.style.transform = `translateX(${to.x}px) translateY(${to.y}px)`;
+    pill.style.width = `${to.width}px`;
+    pill.style.height = `${to.height}px`;
+    if (m && m.animate) m.animate(pill, to, { duration: 0 });
+    pill._placed = true;
     return;
   }
-  tween(0.55, (t) => {
-    if (pill._run !== run) return;
-    // a little stretch in the middle of the travel
-    const stretch = 1 + Math.sin(Math.PI * t) * 0.25;
-    pill.style.transform = `translateY(${from + (to - from) * t}px) scaleY(${stretch})`;
+  pill._anim = m.animate(pill, to, SPRING.snappy);
+}
+
+/** Buttons give under the finger and spring back. */
+function pressFeedback() {
+  const m = motion();
+  if (!m || !m.animate) return;
+  const target = (event) => event.target.closest && event.target.closest(".btn, .demo, .icon-btn, .rail button, .doc-card, .chip");
+  document.addEventListener("pointerdown", (event) => {
+    const el = target(event);
+    if (!el || reduced()) return;
+    el._pressed = true;
+    m.animate(el, { scale: 0.95 }, { type: "spring", stiffness: 600, damping: 32 });
   });
+  const release = (event) => {
+    const el = target(event);
+    if (!el || !el._pressed) return;
+    el._pressed = false;
+    m.animate(el, { scale: 1 }, SPRING.bouncy);
+  };
+  document.addEventListener("pointerup", release);
+  document.addEventListener("pointerout", release);
+  document.addEventListener("pointercancel", release);
+}
+
+/** The theme and layout switches turn their icon over as they change. */
+function flipIcon(button) {
+  const m = motion();
+  if (!m || !m.animate || reduced() || !button) return;
+  m.animate(button, { rotate: [-90, 0], scale: [0.7, 1] }, SPRING.bouncy);
 }
 
 /** Count numbers up from zero when they come into view. */
@@ -432,8 +467,23 @@ function chrome() {
     }).observe(navs, { attributes: true, attributeFilter: ["class"], subtree: true });
   }
   window.addEventListener("resize", () => moveIndicator(false));
+  pressFeedback();
+  // Theme and layout are attributes on <html>, set by the Rust side.
+  new MutationObserver((changes) => {
+    for (const change of changes) {
+      const name = change.attributeName.replace("data-", "");
+      flipIcon(document.querySelector(`[data-action="${name}"]`));
+      if (name === "layout") {
+        // The menu has a new shape: place the pill, then let the page settle in.
+        const pill = document.querySelector(".navs .ind");
+        if (pill) pill._placed = false;
+        requestAnimationFrame(() => moveIndicator(false));
+        enter(document.querySelectorAll(".navs button"), { y: 10, stagger: 0.02, duration: 0.4 });
+      }
+    }
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-layout"] });
 }
 
-window.pqViz = { init, play, enter, expoInOut, copy, state };
+window.pqViz = { init, play, enter, expoInOut, copy, state, SPRING };
 chrome();
 window.dispatchEvent(new Event("pqviz-ready"));
