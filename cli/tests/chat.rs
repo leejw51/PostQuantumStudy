@@ -85,6 +85,7 @@ async fn chat_with_input(
         command.env_remove(format!("{name}_BASE_URL"));
     }
     // A token in the developer's shell is for their own server, not this one.
+    command.env_remove("MYANTHROPIC_API_KEY");
     command.env_remove("PQ_MCP_TOKEN");
     command.envs(env.iter().copied());
     let input = input.map(str::to_string);
@@ -324,7 +325,10 @@ async fn guard_rails() {
         result("c2"),
         "ERROR: tool wallet_export_mnemonic is not available in this chat"
     );
-    assert_eq!(result("c3"), "ERROR: the user declined this tool call");
+    assert_eq!(
+        result("c3"),
+        "ERROR: this tool call was not approved, so it did not run. Say so; do not retry it."
+    );
     assert!(result("c4").starts_with("ERROR: arguments were not valid JSON"));
     assert!(
         !last.iter().any(|m| m.to_string().contains("mnemonic\":")),
@@ -377,6 +381,23 @@ async fn provider_selection() {
     let run = chat(dir.path(), &[("XAI_API_KEY", "k")], &["-p", "bard", "hi"]).await;
     assert!(
         !run.ok && run.stderr.contains("unknown provider"),
+        "{}",
+        run.stderr
+    );
+
+    // The Claude key may also be in MYANTHROPIC_API_KEY: with only that set,
+    // the key is found (the request then fails on the unreachable address).
+    let run = chat(
+        dir.path(),
+        &[
+            ("MYANTHROPIC_API_KEY", "k"),
+            ("ANTHROPIC_BASE_URL", "http://127.0.0.1:1"),
+        ],
+        &["-p", "anthropic", "hi"],
+    )
+    .await;
+    assert!(
+        !run.ok && !run.stderr.contains("is not set") && !run.stderr.contains("no API key"),
         "{}",
         run.stderr
     );
@@ -476,7 +497,7 @@ async fn tools_outside_the_safe_list_need_approval() {
     for asked in ["sign", "alias", "open", "create"] {
         assert_eq!(
             result(&messages, asked),
-            "ERROR: the user declined this tool call",
+            "ERROR: this tool call was not approved, so it did not run. Say so; do not retry it.",
             "{asked}"
         );
     }

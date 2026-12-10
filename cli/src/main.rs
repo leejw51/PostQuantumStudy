@@ -719,7 +719,7 @@ async fn chat(
         Event::ToolCall { name, arguments } => {
             eprintln!(
                 "  -> {name} {}",
-                one_line(&abbreviate(arguments).to_string(), 160)
+                one_line(&abbreviate(arguments).to_string(), 420)
             );
         }
         Event::ToolResult {
@@ -741,6 +741,8 @@ async fn chat(
     };
 
     if one_shot {
+        // Say which model answers, on stderr so stdout stays the reply alone.
+        eprintln!("chat: {} ({})", chat.provider.name(), chat.model);
         let reply = chat
             .send(client, &message.join(" "), &mut approve, &mut on_event)
             .await

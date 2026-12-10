@@ -16,7 +16,7 @@ PROVIDER="${1:-xai}"
 case "$PROVIDER" in
   xai) KEY_NAME=XAI_API_KEY ;;
   muse) KEY_NAME=MUSE_API_KEY ;;
-  anthropic) KEY_NAME=ANTHROPIC_API_KEY ;;
+  anthropic) KEY_NAME=ANTHROPIC_API_KEY; [ -n "${ANTHROPIC_API_KEY:-}" ] || KEY_NAME=MYANTHROPIC_API_KEY ;;
   openai) KEY_NAME=OPENAI_API_KEY ;;
   *) echo "unknown provider $PROVIDER (use xai, muse, anthropic or openai)"; exit 2 ;;
 esac

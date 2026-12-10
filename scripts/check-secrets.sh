@@ -24,7 +24,7 @@ if content | grep -Eq '(xai-|sk-ant-|sk-proj-|sk-)[A-Za-z0-9_-]{24,}|-----BEGIN 
   found=1
 fi
 # The real values, if this shell has them.
-for name in XAI_API_KEY ANTHROPIC_API_KEY OPENAI_API_KEY MUSE_API_KEY PQ_MCP_TOKEN; do
+for name in XAI_API_KEY ANTHROPIC_API_KEY MYANTHROPIC_API_KEY OPENAI_API_KEY MUSE_API_KEY PQ_MCP_TOKEN; do
   eval "value=\${$name:-}"
   if [ "${#value}" -ge 12 ] && content | grep -Fq -- "$value"; then
     echo "check-secrets: the value of \$$name is in the $what"
