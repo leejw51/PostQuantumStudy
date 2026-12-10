@@ -852,6 +852,23 @@ async fn advisory(State(state): State<Arc<AppState>>) -> Json<Value> {
     }))
 }
 
+/// A fresh 24-word mnemonic for the import form's "Random mnemonic" button.
+///
+/// It is made here, from the operating system's random generator, rather
+/// than in the page. Nothing is stored: the words only become a wallet if
+/// the user then presses Import.
+async fn random_mnemonic() -> Json<Value> {
+    match pq_mcp::wallet::random_mnemonic() {
+        Ok(phrase) => Json(json!({
+            "ok": true,
+            "mnemonic": phrase.as_str(),
+            "words": 24,
+            "source": "operating system random generator (getrandom), 256 bits",
+        })),
+        Err(e) => Json(json!({ "ok": false, "error": e })),
+    }
+}
+
 /// Testing hook, off unless `--autotest-report` is given.
 async fn autotest_report(State(state): State<Arc<AppState>>, body: String) -> StatusCode {
     match &state.autotest_report {
@@ -939,6 +956,7 @@ fn router(state: Arc<AppState>, dist: PathBuf) -> Router {
         .route("/api/selftest", post(run_selftest))
         .route("/api/crack", post(crack_live))
         .route("/api/advisory", post(advisory))
+        .route("/api/mnemonic", post(random_mnemonic))
         .route("/api/autotest", post(autotest_report))
         .with_state(state.clone())
         .fallback_service(files)

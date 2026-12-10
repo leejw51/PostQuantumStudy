@@ -1488,6 +1488,15 @@ async fn handle(action: String, arg: String) {
             }
         }
         "mnemonic-toggle" => mask_mnemonic(!el("mnemonic").class_list().contains("masked")),
+        "mnemonic-random" => match fetch_json("/api/mnemonic", Some(&json!({}))).await {
+            Ok(v) if v["ok"] == true => {
+                set_val("import-mnemonic", s(&v["mnemonic"]));
+                mask_import(true);
+                result("import-msg", true, t("w.random.done"));
+            }
+            Ok(v) => result("import-msg", false, s(&v["error"])),
+            Err(e) => result("import-msg", false, &e),
+        },
         "import-toggle" => {
             mask_import(!el("import-mnemonic").class_list().contains("masked-input"))
         }
@@ -1888,6 +1897,22 @@ async fn autotest() {
             val("mnemonic").split(' ').count() == 24 && masked() && shown(),
             format!("24 words, hidden behind Show: {}", masked()),
         );
+        // "Random mnemonic" fills the field with 24 new words, hidden, and a
+        // second press gives different words.
+        handle("mnemonic-random".into(), String::new()).await;
+        let drawn = val("import-mnemonic");
+        handle("mnemonic-random".into(), String::new()).await;
+        let drawn_again = val("import-mnemonic");
+        check(
+            &format!("{t}: random mnemonic"),
+            drawn.split(' ').count() == 24
+                && drawn_again.split(' ').count() == 24
+                && drawn != drawn_again
+                && el("import-mnemonic").class_list().contains("masked-input")
+                && passed("import-msg"),
+            "24 words, new each time, hidden".into(),
+        );
+        set_val("import-mnemonic", "");
         // A mnemonic being brought in is hidden like a password too.
         let import_masked = || el("import-mnemonic").class_list().contains("masked-input");
         let hidden_at_first = import_masked();
