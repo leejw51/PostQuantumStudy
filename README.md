@@ -68,8 +68,9 @@ make demo           # one full run over stdio
 make crack          # attack demos
 make selftest       # 47-point MCP conformance checklist
 make serve          # HTTP on 127.0.0.1:8787/mcp, PQ channel on 127.0.0.1:8788
-make start          # web test console in the background: http://127.0.0.1:8080 (needs trunk)
-make end            # stop it
+make start          # MCP server + web backend in the background (needs trunk)
+make stop           # stop everything make start started
+make status         # is it running?
 make mcp            # the MCP server (same as make serve)
 make cli            # chat with a model that calls the MCP tools (see "Chat")
 make web-autotest   # drive the real page in headless Chrome
@@ -199,6 +200,39 @@ skips the question).
 Tested live with xAI and Muse. OpenAI answered 429 (account has no credits).
 Anthropic was tested only against a scripted stand-in (`cli/tests/chat.rs`),
 because no key was available.
+
+## Start, stop, and testing from another machine
+
+`make start` runs one supervised program (Python Supervisor, installed on
+first use into `.run/venv`): the Rust web backend, which runs the MCP server
+as its child. `make stop` stops both.
+
+| What | Address |
+|---|---|
+| Web console | http://127.0.0.1:8080 |
+| MCP server (HTTP) | http://127.0.0.1:8787/mcp |
+| MCP server (PQ channel) | 127.0.0.1:8788 |
+
+It listens on `0.0.0.0` so you can test from another machine, and it prints
+the same three addresses for this machine's Tailscale IP and name. Requests
+are answered only when addressed to loopback or to those Tailscale names.
+**There is no login.** Anyone who can reach the ports can use every tool,
+including mnemonic export, and HTTP is plaintext (Tailscale encrypts it; an
+open network does not). Local only: `make start BIND=127.0.0.1`.
+
+The console's **Connect Claude Code** page gives the one command to paste
+(`claude mcp add --transport http pqmcp-web http://HOST:8787/mcp`) and sample
+prompts with copy buttons.
+
+## Wallet index
+
+One mnemonic gives many wallets. `wallet_create` with `from` (an existing
+wallet) makes the next wallet of that wallet's mnemonic: the first call gives
+the second wallet, index 1. `wallet_import` takes `index` too. Index 0 has
+the keys a mnemonic had before indexes existed; any other index hashes the
+seed with the index first (SHA3-512, own domain), so wallets do not reveal
+each other. The console's envelope test can seal to the second wallet and
+open with it.
 
 ## Web console
 
