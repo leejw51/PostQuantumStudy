@@ -79,6 +79,9 @@ struct AppState {
     pq_addr: String,
     fingerprint: String,
     autotest_report: Option<PathBuf>,
+    /// Addresses the MCP server really listens on (may be 0.0.0.0), as
+    /// opposed to `http_url` / `pq_addr`, which are how this backend reaches it.
+    mcp_binds: [String; 2],
     /// Host names accepted besides loopback.
     allow_hosts: Vec<String>,
     /// Everything the server child has logged (capped), for the leak check.
@@ -490,23 +493,18 @@ async fn advisory_rpc(state: &AppState) -> attacks::Report {
             .map(|a| a.ip().is_loopback())
             .unwrap_or(false)
     };
-    let http_addr = state
-        .http_url
-        .trim_start_matches("http://")
-        .split('/')
-        .next()
-        .unwrap_or_default()
-        .to_string();
+    // Judge the addresses the server was told to listen on, not the loopback
+    // addresses this backend uses to reach it.
     for (what, addr) in [
-        ("HTTP", http_addr.as_str()),
-        ("PQ channel", state.pq_addr.as_str()),
+        ("HTTP", state.mcp_binds[0].as_str()),
+        ("PQ channel", state.mcp_binds[1].as_str()),
     ] {
         steps.push(check(
             format!("where does the {what} listener bind?"),
             if loopback(addr) {
                 format!("{addr}: loopback only")
             } else {
-                format!("{addr}: reachable from other machines")
+                format!("{addr}: reachable from other machines, with no authentication")
             },
             loopback(addr),
         ));
@@ -704,6 +702,7 @@ async fn main() -> anyhow::Result<()> {
         pq_addr,
         fingerprint,
         autotest_report: cli.autotest_report,
+        mcp_binds: [cli.mcp_http_addr.clone(), cli.mcp_pq_addr.clone()],
         allow_hosts: cli.allow_hosts.clone(),
         server_log,
         _backend: backend,
