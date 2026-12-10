@@ -28,7 +28,7 @@ const MLKEM_Q: u16 = 3329;
 fn kem_coeff(bytes: &[u8], i: usize) -> u16 {
     let at = i / 2 * 3;
     let (b0, b1, b2) = (bytes[at] as u16, bytes[at + 1] as u16, bytes[at + 2] as u16);
-    if i % 2 == 0 {
+    if i.is_multiple_of(2) {
         b0 | (b1 & 0x0f) << 8
     } else {
         b1 >> 4 | b2 << 4
@@ -37,7 +37,7 @@ fn kem_coeff(bytes: &[u8], i: usize) -> u16 {
 
 fn set_kem_coeff(bytes: &mut [u8], i: usize, v: u16) {
     let at = i / 2 * 3;
-    if i % 2 == 0 {
+    if i.is_multiple_of(2) {
         bytes[at] = v as u8;
         bytes[at + 1] = (bytes[at + 1] & 0xf0) | (v >> 8) as u8;
     } else {

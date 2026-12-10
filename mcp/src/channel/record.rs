@@ -78,7 +78,7 @@ impl State {
     /// same frame, so no message is needed. The old key is zeroized.
     fn advance(&mut self) -> Result<(), ChannelError> {
         self.seq = self.seq.checked_add(1).ok_or(ChannelError::SeqExhausted)?;
-        if self.seq % self.rekey_after == 0 {
+        if self.seq.is_multiple_of(self.rekey_after) {
             self.rekeys += 1;
             let mut next = Zeroizing::new([0u8; 32]);
             let info = [b"rekey".as_slice(), &self.rekeys.to_be_bytes()].concat();

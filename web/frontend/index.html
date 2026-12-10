@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>pq-mcp test console</title>
+<link data-trunk rel="rust" href="Cargo.toml" data-bin="pq-web-frontend" />
+<style>
+  :root { color-scheme: light dark; --ok:#1a9c50; --bad:#d23b3b; --warn:#b8860b; --line:#8885; --soft:#8881; --accent:#5b6cff; }
+  * { box-sizing: border-box; }
+  body { font: 15px/1.5 system-ui, sans-serif; margin: 0; display: grid; grid-template-columns: 220px 1fr; min-height: 100vh; }
+  nav { border-right: 1px solid var(--line); padding: 1rem .6rem; position: sticky; top: 0; height: 100vh; overflow: auto; }
+  nav h1 { font-size: 1.05rem; margin: 0 .5rem .1rem; }
+  nav small { display: block; margin: 0 .5rem 1rem; opacity: .65; }
+  nav button { display: block; width: 100%; text-align: left; border: 0; background: none; color: inherit; font: inherit; padding: .5rem .6rem; border-radius: 7px; cursor: pointer; margin: 0; }
+  nav button:hover { background: var(--soft); }
+  nav button.active { background: var(--accent); color: #fff; }
+  main { padding: 1rem 1.5rem 4rem; max-width: 980px; width: 100%; }
+  header { display: flex; flex-wrap: wrap; gap: .6rem 1rem; align-items: center; border: 1px solid var(--line); border-radius: 10px; padding: .6rem .9rem; margin-bottom: 1rem; }
+  header label { margin: 0; display: inline; }
+  h2 { font-size: 1.2rem; margin: .4rem 0 .6rem; }
+  h3 { font-size: 1rem; margin: 0 0 .4rem; }
+  section.card, .report { border: 1px solid var(--line); border-radius: 10px; padding: 1rem; margin: 1rem 0; }
+  label { display: block; font-size: .8rem; opacity: .75; margin-top: .7rem; }
+  textarea, input, select { width: 100%; font: 13px ui-monospace, Menlo, monospace; padding: .45rem; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; }
+  header select { width: auto; }
+  textarea { resize: vertical; }
+  button { font: inherit; padding: .42rem .9rem; border-radius: 6px; border: 1px solid var(--line); cursor: pointer; margin: .6rem .4rem 0 0; background: var(--soft); color: inherit; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.danger { color: var(--bad); }
+  button:disabled { opacity: .5; cursor: wait; }
+  .page { display: none; } .page.active { display: block; }
+  .badge { display: inline-block; font-size: .72rem; font-weight: 700; padding: .1rem .5rem; border-radius: 99px; border: 1px solid currentColor; vertical-align: middle; }
+  .ok { color: var(--ok); } .bad { color: var(--bad); } .warn { color: var(--warn); }
+  .res { font-weight: 600; margin-top: .6rem; white-space: pre-wrap; }
+  .note { border-color: var(--warn); background: #d9a40014; font-size: .9rem; }
+  table { border-collapse: collapse; width: 100%; font-size: .88rem; }
+  th, td { text-align: left; padding: .35rem .5rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+  code, .mono { font: 12.5px ui-monospace, Menlo, monospace; word-break: break-all; }
+  pre { font: 12.5px/1.45 ui-monospace, Menlo, monospace; white-space: pre-wrap; word-break: break-word; background: var(--soft); padding: .7rem; border-radius: 8px; max-height: 420px; overflow: auto; margin: .6rem 0 0; }
+  ul.steps { list-style: none; padding: 0; margin: .5rem 0; }
+  ul.steps li { padding: .4rem .6rem; border-left: 3px solid var(--line); margin: .35rem 0; font-size: .9rem; }
+  ul.steps li.ok { border-color: var(--ok); color: inherit; } ul.steps li.bad { border-color: var(--bad); color: inherit; } ul.steps li.info { border-color: var(--warn); }
+  .lesson { font-size: .9rem; opacity: .85; margin: .4rem 0 0; }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 0 1rem; }
+  small.dim { opacity: .65; }
+  @media (max-width: 760px) { body { grid-template-columns: 1fr; } nav { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--line); } .row { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<nav>
+  <h1>pq-mcp</h1>
+  <small>post-quantum MCP test console</small>
+  <button data-action="nav" data-arg="overview" class="active">Overview</button>
+  <button data-action="nav" data-arg="wallets">Wallets</button>
+  <button data-action="nav" data-arg="sign">Sign &amp; verify</button>
+  <button data-action="nav" data-arg="envelope">Hybrid envelope</button>
+  <button data-action="nav" data-arg="crack">Crack assumptions</button>
+  <button data-action="nav" data-arg="usecase">Best use case</button>
+  <button data-action="nav" data-arg="inspector">MCP inspector</button>
+  <button data-action="nav" data-arg="selftest">Self-test</button>
+</nav>
+<main>
+  <header>
+    <span><label for="transport">Transport to the MCP server</label>
+      <select id="transport">
+        <option value="pq">pq — hybrid post-quantum channel (TCP)</option>
+        <option value="http">http — Streamable HTTP (plaintext)</option>
+        <option value="stdio">stdio — child process (plaintext pipe)</option>
+      </select></span>
+    <span id="protection" class="badge">…</span>
+    <span><label for="wallet">Wallet</label> <select id="wallet"><option value="">(none yet)</option></select></span>
+    <small id="busy" class="dim"></small>
+  </header>
+
+  <div id="page-overview" class="page active">
+    <h2>Overview</h2>
+    <section class="card note">
+      <b>Study project.</b> Browser → this backend → MCP server. Only the <code>pq</code> transport is
+      quantum-safe in transit; stdio and HTTP are plaintext (assumption A3). The wallet address looks like an EVM
+      address but is an ML-DSA-87 key hash: it cannot sign chain transactions and funds sent to it are lost.
+    </section>
+    <section class="card"><h3>Backend and transports</h3><div id="status">loading…</div></section>
+    <section class="card"><h3>pq_info over the selected transport</h3>
+      <button data-action="info" class="primary">Call pq_info</button><pre id="info"></pre></section>
+    <section class="card"><h3>Layer 1 note</h3>
+      <button data-action="chain-note">Call chain_note</button><pre id="chain-note"></pre></section>
+  </div>
+
+  <div id="page-wallets" class="page">
+    <h2>Wallets</h2>
+    <section class="card">
+      <h3>Create a random wallet</h3>
+      <label for="new-label">Label (optional)</label><input id="new-label" placeholder="alice" />
+      <button data-action="wallet-create" class="primary">Create random wallet</button>
+      <div id="wallet-msg" class="res"></div>
+    </section>
+    <section class="card">
+      <h3>Persisted wallets <small class="dim" id="data-dir"></small></h3>
+      <button data-action="wallet-refresh">Refresh</button>
+      <div id="wallet-list"></div>
+      <label for="mnemonic">Exported mnemonic (secret)</label>
+      <textarea id="mnemonic" rows="2" readonly placeholder="click Export on a wallet"></textarea>
+    </section>
+    <section class="card">
+      <h3>Import</h3>
+      <label for="import-mnemonic">24-word mnemonic</label><textarea id="import-mnemonic" rows="2" spellcheck="false"></textarea>
+      <label for="import-label">Label (optional)</label><input id="import-label" />
+      <button data-action="wallet-import">Import</button>
+      <div id="import-msg" class="res"></div>
+    </section>
+  </div>
+
+  <div id="page-sign" class="page">
+    <h2>Sign &amp; verify (ML-DSA-87)</h2>
+    <section class="card">
+      <h3>1 · Sign with the selected wallet</h3>
+      <label for="message">Message</label><textarea id="message" rows="2">Hello, post-quantum world!</textarea>
+      <button data-action="sign" class="primary">Sign message</button> <small id="sign-time" class="dim"></small>
+      <div id="sign-msg" class="res"></div>
+    </section>
+    <section class="card">
+      <h3>2 · Verify</h3>
+      <small class="dim">Edit anything below (one letter of the message, one hex digit of the signature, the address) and verify
+      again to see it fail. ML-DSA has no ecrecover: the verifier needs the public key and checks that it hashes to the address.</small>
+      <label for="v-message">Message</label><textarea id="v-message" rows="2"></textarea>
+      <label for="v-address">Claimed address</label><input id="v-address" spellcheck="false" />
+      <label for="v-pubkey">Public key (hex, 2592 bytes)</label><textarea id="v-pubkey" rows="3" spellcheck="false"></textarea>
+      <label for="v-signature">Signature (hex, 4627 bytes)</label><textarea id="v-signature" rows="5" spellcheck="false"></textarea>
+      <button data-action="verify" class="primary">Verify</button>
+      <button data-action="tamper-message">Tamper: change the message</button>
+      <button data-action="tamper-signature">Tamper: flip a signature digit</button>
+      <div id="verify-msg" class="res"></div>
+    </section>
+  </div>
+
+  <div id="page-envelope" class="page">
+    <h2>Hybrid envelope (secp256k1 ECDH + ML-KEM-1024)</h2>
+    <section class="card">
+      <small class="dim">Encrypts a secret to a wallet. The key is derived from both shared secrets, so the envelope holds
+      unless both ECDH and ML-KEM are broken.</small>
+      <label for="e-recipient">Recipient (wallet label, address, or hex encryption key) — defaults to the selected wallet</label>
+      <input id="e-recipient" spellcheck="false" />
+      <div class="row"><div><label for="e-context">Context (bound into the envelope)</label><input id="e-context" value="room-42:1" /></div>
+      <div><label for="e-secret">Secret</label><input id="e-secret" value="my secret room key" /></div></div>
+      <button data-action="seal" class="primary">Seal</button>
+      <label for="e-envelope">Envelope (hex)</label><textarea id="e-envelope" rows="5" spellcheck="false"></textarea>
+      <button data-action="open">Open with the selected wallet</button>
+      <div id="envelope-msg" class="res"></div>
+    </section>
+  </div>
+
+  <div id="page-crack" class="page">
+    <h2>Crack the security assumptions</h2>
+    <section class="card">
+      <small class="dim">Each button plays the attacker against the real handshake and record code. <b>Live</b>: this backend
+      attacks the running PQ listener over TCP. <b>In-process</b>: the MCP tool <code>crack_run</code> attacks a throwaway server
+      inside the MCP server (called over the selected transport). "Classical" is an explanation: no quantum computer is used.</small>
+      <label for="crack-mode">Target</label>
+      <select id="crack-mode"><option value="live">Live PQ listener (backend is the attacker)</option><option value="tool">In-process, via the crack_run MCP tool</option></select>
+      <div>
+        <button data-action="crack" data-arg="all" class="primary">Run all</button>
+        <button data-action="crack" data-arg="downgrade">Downgrade</button>
+        <button data-action="crack" data-arg="mitm">Man in the middle</button>
+        <button data-action="crack" data-arg="replay">Replay</button>
+        <button data-action="crack" data-arg="tamper">Tamper</button>
+        <button data-action="crack" data-arg="reorder">Reorder</button>
+        <button data-action="crack" data-arg="classical">Classical (explained)</button>
+      </div>
+      <div id="crack-summary" class="res"></div>
+    </section>
+    <div id="crack-reports"></div>
+    <section class="card"><h3>Assumptions table and canonical-encoding audit (SECURITY.md)</h3>
+      <button data-action="security">Read pq://security/assumptions</button><pre id="security"></pre></section>
+  </div>
+
+  <div id="page-usecase" class="page">
+    <h2>Best use case: an agent's signing key that outlives quantum computers</h2>
+    <section class="card">
+      <p>An AI agent calls tools on a remote MCP server. Two things about that traffic have a long life:</p>
+      <ol>
+        <li><b>Confidentiality.</b> Tool inputs and outputs (keys, wallet data, private prompts) recorded today can be
+        decrypted once X25519 falls. Use the <code>pq</code> transport: the session key needs ML-KEM <i>and</i> X25519.</li>
+        <li><b>Authenticity.</b> A statement the agent signs today ("I approved transfer 42") must still be attributable in ten
+        years. An ECDSA signature will be forgeable; an ML-DSA-87 signature is not known to be.</li>
+      </ol>
+      <p>Run the scenario below: it uses the selected transport and wallet.</p>
+      <label for="uc-statement">Statement the agent attests to</label>
+      <input id="uc-statement" value="agent-7 approved transfer #42 of 10 units to bob" />
+      <button data-action="usecase" class="primary">Run scenario</button>
+      <ul id="usecase-steps" class="steps"></ul>
+    </section>
+  </div>
+
+  <div id="page-inspector" class="page">
+    <h2>MCP inspector</h2>
+    <section class="card">
+      <button data-action="list" data-arg="tools/list">tools/list</button>
+      <button data-action="list" data-arg="resources/list">resources/list</button>
+      <button data-action="list" data-arg="resources/templates/list">resources/templates/list</button>
+      <button data-action="list" data-arg="prompts/list">prompts/list</button>
+      <div id="listing"></div>
+    </section>
+    <section class="card">
+      <h3>Raw JSON-RPC</h3>
+      <div class="row"><div><label for="raw-method">Method</label><input id="raw-method" value="tools/call" /></div>
+      <div><label for="raw-params">Params (JSON)</label><textarea id="raw-params" rows="3">{"name":"pq_info","arguments":{}}</textarea></div></div>
+      <button data-action="raw" class="primary">Send</button>
+      <label>Response</label><pre id="raw-out"></pre>
+      <label>Notifications received (logging, progress, list changes)</label><pre id="raw-notes"></pre>
+    </section>
+  </div>
+
+  <div id="page-selftest" class="page">
+    <h2>Self-test</h2>
+    <section class="card">
+      <small class="dim">The backend runs the same 47-point conformance checklist as <code>pq-cli selftest</code> against the MCP
+      server over the selected transport. It creates and deletes two wallets.</small><br />
+      <button data-action="selftest" class="primary">Run self-test</button>
+      <div id="selftest-summary" class="res"></div>
+      <div id="selftest-list"></div>
+    </section>
+  </div>
+
+  <pre id="autotest" hidden></pre>
+</main>
+</body>
+</html>

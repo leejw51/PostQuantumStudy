@@ -1,0 +1,24 @@
+[package]
+name = "pq-web-frontend"
+description = "Browser UI for pq-web, in Rust compiled to WebAssembly (built with trunk)"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+# Standalone: targets wasm32 and is not a member of the native workspace.
+[workspace]
+
+[dependencies]
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+serde_json = "1"
+web-sys = { version = "0.3", features = [
+  "Window", "Document", "Element", "HtmlElement", "HtmlInputElement", "HtmlTextAreaElement",
+  "HtmlSelectElement", "Request", "RequestInit", "Response", "Headers", "Event", "EventTarget",
+  "MouseEvent", "Location", "DomTokenList", "Node", "NodeList", "console",
+] }
+
+[profile.release]
+opt-level = "s"
+lto = true
