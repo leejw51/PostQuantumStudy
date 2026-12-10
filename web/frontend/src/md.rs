@@ -166,11 +166,16 @@ pub fn render(markdown: &str) -> String {
             let mut text = String::new();
             while i < lines.len() {
                 let l = lines[i].trim();
-                if l.is_empty()
-                    || l.starts_with('#')
-                    || l.starts_with("```")
-                    || l.starts_with('|')
-                    || list_item(lines[i]).is_some()
+                // A block start ends the paragraph, but never before its
+                // first line: that line reached this branch because no other
+                // block claimed it (a `|` line that is not a table, say), and
+                // leaving it unconsumed would loop forever.
+                if !text.is_empty()
+                    && (l.is_empty()
+                        || l.starts_with('#')
+                        || l.starts_with("```")
+                        || l.starts_with('|')
+                        || list_item(lines[i]).is_some())
                 {
                     break;
                 }
@@ -200,6 +205,28 @@ mod tests {
         assert!(html.contains("<ul><li>one</li><li>two more</li></ul>"));
         assert!(html.contains("<ol><li>first</li><li>second</li></ol>"));
         assert!(html.contains("<pre>a &lt; b</pre>"));
+    }
+
+    /// Every input is finished with: no line can stall the renderer.
+    #[test]
+    fn lines_that_look_like_blocks_but_are_not() {
+        let html = render("intro\n| not a table\nmore");
+        assert!(html.contains("| not a table"), "{html}");
+        assert!(html.contains("intro") && html.contains("more"));
+        assert!(render("|x| is the absolute value").contains("|x| is the absolute value"));
+        for odd in [
+            "|",
+            "| a | b |",
+            "```",
+            "#",
+            "-",
+            "1.",
+            "| a |\n|",
+            "\n\n|\n\n",
+            "```\nunclosed",
+        ] {
+            let _ = render(odd);
+        }
     }
 
     #[test]
