@@ -1,0 +1,551 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pq-mcp architecture and logic flow</title>
+<meta name="claude:search" content="Interactive architecture map and step-by-step logic flows for pq-mcp, a post-quantum MCP server written in Rust. Click a component to see what it does and which files hold it, then step through sequence diagrams of the hybrid handshake, the encrypted record layer, wallet signing and verification, a refused attack, and installation into Claude Code. Dark technical page in English, Korean and Cantonese.">
+<style>
+  :root {
+    --bg: #0B0F14; --panel: #111821; --well: #0E141B; --raised: #162231;
+    --line: #1F2A37; --line2: #2B3B4E; --text: #E6EDF3; --soft: #B6C2CF; --muted: #8B9AAB;
+    --mint: #5EEAD4; --blue: #7AA2FF; --amber: #FBBF24; --red: #F87171;
+    --ease: cubic-bezier(.87, 0, .13, 1);
+    --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Apple SD Gothic Neo", "Noto Sans KR", "PingFang HK", "Noto Sans HK", sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #F6F8FA; --panel: #FFFFFF; --well: #F0F3F6; --raised: #E8EDF2;
+      --line: #D5DCE4; --line2: #B9C4D0; --text: #0F1720; --soft: #33414F; --muted: #5C6B7A;
+      --mint: #0F766E; --blue: #2952CC; --amber: #A16207; --red: #B91C1C;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.6 var(--sans); }
+  main { max-width: 1080px; margin: 0 auto; padding: 28px 20px 80px; }
+  header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 8px; }
+  h1 { font-size: 30px; line-height: 1.2; letter-spacing: -.02em; margin: 0; text-wrap: balance; }
+  h2 { font-size: 20px; margin: 44px 0 6px; letter-spacing: -.01em; }
+  h3 { font-size: 16px; margin: 0 0 6px; }
+  p { margin: 0 0 10px; color: var(--soft); max-width: 72ch; }
+  .lead { font-size: 16px; }
+  code, .mono { font-family: var(--mono); font-size: 12.5px; }
+  code { background: var(--well); border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; overflow-wrap: anywhere; }
+  .seg { display: inline-flex; border: 1px solid var(--line2); border-radius: 999px; padding: 3px; background: var(--well); }
+  .seg button, .tabs button, .ctl button {
+    font: inherit; color: var(--soft); background: transparent; border: 0; cursor: pointer;
+    padding: 6px 14px; border-radius: 999px; transition: background .35s var(--ease), color .35s var(--ease);
+  }
+  .seg button[aria-pressed=true], .tabs button[aria-selected=true] { background: var(--mint); color: #06221F; font-weight: 600; }
+  @media (prefers-color-scheme: light) { .seg button[aria-pressed=true], .tabs button[aria-selected=true] { color: #fff; } }
+  button:focus-visible, .node:focus-visible, .step:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 18px; }
+  .scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 14px; background: var(--well); }
+  .scroll svg { display: block; min-width: 760px; width: 100%; height: auto; }
+  svg text { font-family: var(--sans); fill: var(--text); }
+  svg .sub { fill: var(--muted); font-size: 11px; }
+  svg .edge { stroke: var(--line2); stroke-width: 1.5; fill: none; transition: stroke .5s var(--ease), stroke-width .5s var(--ease), opacity .5s var(--ease); }
+  svg .edge.on { stroke: var(--mint); stroke-width: 2.4; }
+  svg .edge.pq { stroke-dasharray: none; }
+  svg .edge.plain { stroke-dasharray: 5 4; }
+  svg .edge.in { stroke-dasharray: 1 4; stroke-linecap: round; }
+  svg .elabel { font-size: 10.5px; fill: var(--muted); }
+  .node { cursor: pointer; }
+  .node rect { fill: var(--panel); stroke: var(--line2); stroke-width: 1.5; transition: stroke .45s var(--ease), fill .45s var(--ease); }
+  .node:hover rect { stroke: var(--blue); }
+  .node.on rect { stroke: var(--mint); fill: var(--raised); stroke-width: 2.2; }
+  .node.ext rect { stroke-dasharray: 5 4; }
+  .node .t { font-size: 13px; font-weight: 600; }
+  .zone { fill: none; stroke: var(--line); stroke-dasharray: 3 5; }
+  .zlabel { font-size: 10.5px; fill: var(--muted); letter-spacing: .08em; text-transform: uppercase; }
+  .grid2 { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin-top: 14px; }
+  .detail dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 22px; margin: 0; }
+  .detail dl > div { min-width: 0; }
+  @media (max-width: 760px) { .detail dl { grid-template-columns: minmax(0, 1fr); } }
+  .detail dt { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin-top: 12px; }
+  .detail dd { margin: 2px 0 0; color: var(--soft); }
+  .legend { display: flex; flex-wrap: wrap; gap: 16px; font-size: 12.5px; color: var(--muted); margin: 10px 2px 0; }
+  .legend i { display: inline-block; width: 26px; height: 0; border-top: 2px solid var(--line2); vertical-align: middle; margin-right: 6px; }
+  .legend i.d { border-top-style: dashed; }
+  .legend i.m { border-top-color: var(--mint); }
+  .legend i.o { border-top-style: dotted; }
+  .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0; }
+  .tabs button { border: 1px solid var(--line2); }
+  .ctl { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0 0; }
+  .ctl button { border: 1px solid var(--line2); border-radius: 9px; color: var(--text); background: var(--raised); min-width: 76px; }
+  .ctl button:hover { border-color: var(--blue); }
+  .ctl button:disabled { opacity: .4; cursor: default; }
+  .ctl .count { color: var(--muted); font-variant-numeric: tabular-nums; margin-left: 4px; }
+  .step { cursor: pointer; }
+  .step .ln { stroke: var(--line2); stroke-width: 1.6; transition: stroke .5s var(--ease), opacity .5s var(--ease); }
+  .step text { font-size: 12px; fill: var(--muted); transition: fill .5s var(--ease); }
+  .step .hd { fill: var(--line2); transition: fill .5s var(--ease); }
+  .step .box { fill: var(--panel); stroke: var(--line2); transition: stroke .5s var(--ease); }
+  .step.done .ln { stroke: var(--muted); } .step.done .hd { fill: var(--muted); } .step.done text { fill: var(--soft); }
+  .step.now .ln, .step.now .box { stroke: var(--mint); stroke-width: 2.4; }
+  .step.now .hd { fill: var(--mint); } .step.now text { fill: var(--text); font-weight: 600; }
+  .step.bad.now .ln, .step.bad.now .box { stroke: var(--amber); } .step.bad.now .hd { fill: var(--amber); }
+  .step.todo { opacity: .45; }
+  .lane { stroke: var(--line); stroke-width: 1; stroke-dasharray: 2 5; }
+  .actor rect { fill: var(--raised); stroke: var(--line2); }
+  .actor text { font-size: 12.5px; font-weight: 600; text-anchor: middle; }
+  .note { margin-top: 12px; min-height: 96px; }
+  .note b { color: var(--text); }
+  .note .tagk { display: inline-block; font: 11px var(--mono); color: var(--mint); border: 1px solid var(--line2); border-radius: 6px; padding: 1px 7px; margin-bottom: 6px; }
+  .note .tagk.bad { color: var(--amber); }
+  footer { margin-top: 48px; color: var(--muted); font-size: 13px; }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1 data-t="title"></h1>
+    </div>
+    <div class="seg" role="group" aria-label="Language">
+      <button data-lang="en">English</button><button data-lang="ko">한국어</button><button data-lang="yue">廣東話</button>
+    </div>
+  </header>
+  <p class="lead" data-t="lead"></p>
+
+  <h2 data-t="h.arch"></h2>
+  <p data-t="p.arch"></p>
+  <div class="grid2">
+    <div>
+      <div class="scroll"><svg id="arch" viewBox="0 0 1000 560" role="img"></svg></div>
+      <div class="legend">
+        <span><i></i><span data-t="lg.pq"></span></span>
+        <span><i class="d"></i><span data-t="lg.plain"></span></span>
+        <span><i class="o"></i><span data-t="lg.in"></span></span>
+        <span><i class="m"></i><span data-t="lg.sel"></span></span>
+      </div>
+    </div>
+    <div class="card detail" id="detail" aria-live="polite"></div>
+  </div>
+
+  <h2 data-t="h.flow"></h2>
+  <p data-t="p.flow"></p>
+  <div class="tabs" id="tabs" role="tablist"></div>
+  <div class="scroll"><svg id="seq" role="img"></svg></div>
+  <div class="ctl">
+    <button id="prev" data-t="b.prev"></button>
+    <button id="next" data-t="b.next"></button>
+    <button id="play" data-t="b.play"></button>
+    <span class="count" id="count"></span>
+  </div>
+  <div class="card note" id="note" aria-live="polite"></div>
+
+  <footer data-t="foot"></footer>
+</main>
+
+<script>
+// Every string is [English, Korean, Cantonese].
+const LANGS = ["en", "ko", "yue"];
+const UI = {
+  "title": ["pq-mcp: architecture and logic flow", "pq-mcp: 아키텍처와 로직 흐름", "pq-mcp：架構同邏輯流程"],
+  "lead": [
+    "An MCP server in Rust with a post-quantum wallet and a hybrid post-quantum channel. Click a part of the map to see what it does, then step through how the main operations work.",
+    "양자내성 지갑과 하이브리드 양자내성 채널을 갖춘 Rust MCP 서버입니다. 지도에서 구성 요소를 누르면 역할이 나오고, 아래에서 주요 동작을 단계별로 따라갈 수 있습니다.",
+    "用 Rust 寫嘅 MCP 伺服器，有後量子錢包同混合後量子通道。撳地圖上面嘅組件睇佢做咩，再喺下面逐步睇主要操作點運作。"],
+  "h.arch": ["Architecture", "아키텍처", "架構"],
+  "p.arch": [
+    "Three ways in (Claude Code, the CLI, the web console), three transports, one server program, one data folder. Only the PQ channel is quantum-safe in transit.",
+    "들어오는 길 셋(Claude Code, CLI, 웹 콘솔), 전송 방식 셋, 서버 프로그램 하나, 데이터 폴더 하나입니다. 전송 구간이 양자내성인 것은 PQ 채널뿐입니다.",
+    "三個入口（Claude Code、CLI、網頁控制台）、三種傳輸方式、一個伺服器程式、一個資料夾。傳輸途中抗量子嘅得 PQ 通道。"],
+  "lg.pq": ["encrypted, post-quantum", "암호화, 양자내성", "加密，後量子"],
+  "lg.plain": ["plaintext or classical TLS", "평문 또는 고전 TLS", "明文或者傳統 TLS"],
+  "lg.in": ["inside the server program", "서버 프로그램 내부", "伺服器程式內部"],
+  "lg.sel": ["connected to the selected part", "선택한 요소와 연결됨", "同揀咗嘅組件相連"],
+  "d.what": ["What it does", "역할", "做咩"],
+  "d.where": ["Where", "위치", "喺邊"],
+  "d.sec": ["Security note", "보안 메모", "安全備註"],
+  "h.flow": ["Logic flow", "로직 흐름", "邏輯流程"],
+  "p.flow": [
+    "Pick an operation and step through it. Each arrow is one message or one check; the text below explains why it is there.",
+    "동작을 고르고 한 단계씩 넘겨 보세요. 화살표 하나가 메시지 하나 또는 검사 하나이고, 아래 글이 그 이유를 설명합니다.",
+    "揀一個操作，逐步睇。每支箭嘴係一個訊息或者一次檢查；下面嘅文字解釋點解要有佢。"],
+  "b.prev": ["Back", "이전", "上一步"],
+  "b.next": ["Next", "다음", "下一步"],
+  "b.play": ["Play", "재생", "播放"],
+  "b.stop": ["Stop", "정지", "停止"],
+  "count": ["Step {0} of {1}", "{1}단계 중 {0}단계", "第 {0} 步，共 {1} 步"],
+  "refused": ["refused", "거부", "拒絕"],
+  "foot": [
+    "Study project: not audited, not for real funds. Details: README.md, SECURITY.md, docs/SPEC.md.",
+    "학습용 프로젝트입니다. 감사를 받지 않았고 실제 자산에 쓰면 안 됩니다. 자세한 내용: README.md, SECURITY.md, docs/SPEC.md.",
+    "學習用項目：未經審計，唔好用喺真資產。詳情：README.md、SECURITY.md、docs/SPEC.md。"],
+};
+
+// Architecture map. x, y, w, h in viewBox units.
+const NODES = {
+  claude: { x: 30, y: 40, w: 190, h: 58, t: ["Claude Code", "Claude Code", "Claude Code"], s: ["MCP host", "MCP 호스트", "MCP 主機"],
+    what: ["Starts the server as a child process and calls its tools when you ask in plain words.", "서버를 자식 프로세스로 띄우고, 말로 요청하면 도구를 호출합니다.", "將伺服器當子程序開，你用說話叫佢就會呼叫工具。"],
+    where: ["registered by `pqmcp install` (runs `claude mcp add`)", "`pqmcp install`로 등록 (`claude mcp add` 실행)", "用 `pqmcp install` 登記（會行 `claude mcp add`）"],
+    sec: ["Local pipe, plaintext. What Claude reads from a tool goes to the model provider.", "로컬 파이프, 평문입니다. Claude가 도구에서 읽은 내용은 모델 제공자에게 전달됩니다.", "本機管道，明文。Claude 喺工具讀到嘅嘢會送去模型供應商。"] },
+  cli: { x: 280, y: 40, w: 190, h: 58, t: ["pq-cli", "pq-cli", "pq-cli"], s: ["test client, chat", "테스트 클라이언트, 채팅", "測試客戶端、聊天"],
+    what: ["Calls tools over any transport, runs the attack demos and a 47-point MCP self-test, and has a chat mode where a model calls the tools.", "모든 전송 방식으로 도구를 호출하고, 공격 데모와 47개 항목 MCP 자가 점검을 실행하며, 모델이 도구를 호출하는 채팅 모드가 있습니다.", "可以用任何傳輸方式呼叫工具，行攻擊示範同 47 項 MCP 自我測試，仲有畀模型呼叫工具嘅聊天模式。"],
+    where: ["`cli/` (client.rs, chat.rs, selftest.rs)", "`cli/` (client.rs, chat.rs, selftest.rs)", "`cli/`（client.rs、chat.rs、selftest.rs）"],
+    sec: ["In chat mode the mnemonic tools are never offered to the model, and deleting a wallet asks first.", "채팅 모드에서는 니모닉 도구를 모델에 주지 않고, 지갑 삭제는 먼저 확인을 받습니다.", "聊天模式唔會將助記詞工具交畀模型，刪錢包之前會先問。"] },
+  browser: { x: 530, y: 40, w: 190, h: 58, t: ["Browser", "브라우저", "瀏覽器"], s: ["Rust/WASM + three.js", "Rust/WASM + three.js", "Rust/WASM + three.js"],
+    what: ["The test console: wallets, sign and verify, envelopes, attack demos with 3D playback, the docs, an MCP inspector.", "테스트 콘솔입니다. 지갑, 서명과 검증, 봉투, 3D로 재생되는 공격 데모, 문서, MCP 인스펙터가 있습니다.", "測試控制台：錢包、簽署同驗證、信封、有 3D 重播嘅攻擊示範、文件、MCP 檢視器。"],
+    where: ["`web/frontend/` (src/main.rs, i18n.rs, md.rs, viz.js)", "`web/frontend/` (src/main.rs, i18n.rs, md.rs, viz.js)", "`web/frontend/`（src/main.rs、i18n.rs、md.rs、viz.js）"],
+    sec: ["Never talks to the MCP server itself; every request goes to the backend on loopback.", "MCP 서버와 직접 통신하지 않습니다. 모든 요청은 루프백의 백엔드로 갑니다.", "唔會直接同 MCP 伺服器傾；所有請求都去 loopback 上面嘅後端。"] },
+  model: { x: 780, y: 40, w: 190, h: 58, ext: true, t: ["Model APIs", "모델 API", "模型 API"], s: ["xAI, Anthropic, OpenAI, Meta", "xAI, Anthropic, OpenAI, Meta", "xAI、Anthropic、OpenAI、Meta"],
+    what: ["The model behind `pq-cli chat`. It decides which tool to call; the CLI runs the call and sends the result back.", "`pq-cli chat` 뒤의 모델입니다. 어떤 도구를 부를지 모델이 정하고, CLI가 실행해 결과를 돌려줍니다.", "`pq-cli chat` 背後嘅模型。佢決定叫邊個工具；CLI 執行之後將結果送返去。"],
+    where: ["outside this project", "이 프로젝트 밖", "呢個項目之外"],
+    sec: ["Classical TLS. Outside the post-quantum channel: anything a tool returns to the model can be recorded.", "고전 TLS입니다. 양자내성 채널 밖이므로 도구가 모델에 돌려준 내용은 기록될 수 있습니다.", "傳統 TLS。喺後量子通道之外：工具交畀模型嘅嘢都可以被記錄。"] },
+  web: { x: 530, y: 160, w: 190, h: 58, t: ["pq-web", "pq-web", "pq-web"], s: ["axum backend", "axum 백엔드", "axum 後端"],
+    what: ["Serves the page and is the MCP client for it. Starts its own server child, runs live attacks and the ASA-2026-001 checks against it.", "페이지를 제공하고 페이지 대신 MCP 클라이언트 역할을 합니다. 서버를 자식으로 띄우고, 그 서버에 실제 공격과 ASA-2026-001 점검을 실행합니다.", "提供網頁，並且代網頁做 MCP 客戶端。自己開一個伺服器子程序，對佢做實時攻擊同 ASA-2026-001 檢查。"],
+    where: ["`web/src/main.rs` (routes under `/api`)", "`web/src/main.rs` (`/api` 아래 라우트)", "`web/src/main.rs`（`/api` 下面嘅路由）"],
+    sec: ["Loopback only, Host and Origin checked, no login. A local testing tool, not a service.", "루프백 전용이고 Host와 Origin을 검사하며 로그인은 없습니다. 서비스가 아니라 로컬 테스트 도구입니다.", "只限 loopback，會檢查 Host 同 Origin，冇登入。係本機測試工具，唔係服務。"] },
+  stdio: { x: 30, y: 290, w: 190, h: 58, t: ["stdio", "stdio", "stdio"], s: ["local pipe", "로컬 파이프", "本機管道"],
+    what: ["One JSON-RPC message per line on stdin and stdout. The default when the program runs with no arguments.", "stdin과 stdout으로 한 줄에 JSON-RPC 메시지 하나를 주고받습니다. 인자 없이 실행하면 이 방식입니다.", "stdin 同 stdout 每行一個 JSON-RPC 訊息。冇參數行程式就係用呢個。"],
+    where: ["`mcp/src/transports.rs`", "`mcp/src/transports.rs`", "`mcp/src/transports.rs`"],
+    sec: ["Plaintext. Safe only as far as this computer is trusted (assumption A3).", "평문입니다. 이 컴퓨터를 믿을 수 있는 만큼만 안전합니다 (가정 A3).", "明文。部電腦有幾可信就有幾安全（假設 A3）。"] },
+  http: { x: 280, y: 290, w: 190, h: 58, t: ["Streamable HTTP", "Streamable HTTP", "Streamable HTTP"], s: ["127.0.0.1:8787/mcp", "127.0.0.1:8787/mcp", "127.0.0.1:8787/mcp"],
+    what: ["The MCP HTTP transport, with sessions and the stateless mode.", "MCP HTTP 전송 방식입니다. 세션 모드와 무상태 모드를 지원합니다.", "MCP 嘅 HTTP 傳輸，有會話模式同無狀態模式。"],
+    where: ["`mcp/src/transports.rs`", "`mcp/src/transports.rs`", "`mcp/src/transports.rs`"],
+    sec: ["Plaintext. Binds to loopback, refuses a foreign Host or Origin, optional bearer token.", "평문입니다. 루프백에 바인딩하고 외부 Host나 Origin을 거부하며 bearer 토큰은 선택입니다.", "明文。綁定 loopback，拒絕外來 Host 或 Origin，可以加 bearer token。"] },
+  pq: { x: 530, y: 290, w: 190, h: 58, t: ["PQ channel", "PQ 채널", "PQ 通道"], s: ["TCP 127.0.0.1:8788", "TCP 127.0.0.1:8788", "TCP 127.0.0.1:8788"],
+    what: ["A hybrid handshake (X25519 + ML-KEM-768, signed with Ed25519 + ML-DSA-65), then every JSON-RPC message in an encrypted, numbered record.", "하이브리드 핸드셰이크(X25519 + ML-KEM-768, Ed25519 + ML-DSA-65 서명) 뒤에 모든 JSON-RPC 메시지를 암호화되고 번호가 매겨진 레코드에 담습니다.", "混合握手（X25519 + ML-KEM-768，用 Ed25519 + ML-DSA-65 簽名），之後每個 JSON-RPC 訊息都放入加密、有編號嘅記錄。"],
+    where: ["`mcp/src/channel/` (handshake.rs, record.rs, identity.rs, io.rs)", "`mcp/src/channel/` (handshake.rs, record.rs, identity.rs, io.rs)", "`mcp/src/channel/`（handshake.rs、record.rs、identity.rs、io.rs）"],
+    sec: ["The only transport that stays secret if X25519 is broken later. An attacker needs to break both halves.", "나중에 X25519가 깨져도 비밀이 유지되는 유일한 전송 방식입니다. 공격자는 양쪽을 모두 깨야 합니다.", "就算 X25519 遲啲被破解都仲保密嘅唯一傳輸方式。攻擊者要兩邊都破先得。"] },
+  mcp: { x: 50, y: 440, w: 150, h: 58, t: ["MCP layer", "MCP 계층", "MCP 層"], s: ["rmcp SDK", "rmcp SDK", "rmcp SDK"],
+    what: ["Tools (15), resources, prompts, completion, logging, progress, pagination. The same server object behind all three transports.", "도구 15개, 리소스, 프롬프트, 자동완성, 로깅, 진행 상황, 페이지네이션. 세 전송 방식 뒤에 같은 서버 객체가 있습니다.", "工具 15 個、資源、提示、補全、日誌、進度、分頁。三種傳輸背後係同一個伺服器物件。"],
+    where: ["`mcp/src/server.rs`", "`mcp/src/server.rs`", "`mcp/src/server.rs`"],
+    sec: ["The library is held at log level info: below that it logs whole messages, which could include a mnemonic.", "라이브러리 로그 수준을 info로 고정합니다. 그 아래에서는 메시지 전체를 기록해 니모닉이 들어갈 수 있기 때문입니다.", "函式庫嘅日誌級別固定喺 info：再低就會記錄成個訊息，入面可能有助記詞。"] },
+  wallet: { x: 220, y: 440, w: 150, h: 58, t: ["Wallet", "지갑", "錢包"], s: ["ML-DSA-87", "ML-DSA-87", "ML-DSA-87"],
+    what: ["Random wallet from a 24-word mnemonic, sign a message, verify a signature against a public key and an address.", "24단어 니모닉으로 무작위 지갑을 만들고, 메시지에 서명하고, 공개 키와 주소로 서명을 검증합니다.", "由 24 個字嘅助記詞生成隨機錢包，簽訊息，用公鑰同地址驗證簽名。"],
+    where: ["`mcp/src/wallet.rs`", "`mcp/src/wallet.rs`", "`mcp/src/wallet.rs`"],
+    sec: ["Seeds and the mnemonic are wiped from memory after use. The address looks like an EVM address but cannot receive chain funds.", "시드와 니모닉은 사용 후 메모리에서 지웁니다. 주소는 EVM 주소처럼 보이지만 체인 자산을 받을 수 없습니다.", "種子同助記詞用完會喺記憶體抹走。地址似 EVM 地址，但係收唔到鏈上資產。"] },
+  envelope: { x: 390, y: 440, w: 150, h: 58, t: ["Envelope", "봉투", "信封"], s: ["ECDH + ML-KEM-1024", "ECDH + ML-KEM-1024", "ECDH + ML-KEM-1024"],
+    what: ["Encrypts a short secret to a wallet. The key comes from both a secp256k1 exchange and ML-KEM-1024.", "짧은 비밀을 지갑 앞으로 암호화합니다. 키는 secp256k1 교환과 ML-KEM-1024 양쪽에서 나옵니다.", "將短秘密加密畀一個錢包。條鑰匙由 secp256k1 交換同 ML-KEM-1024 兩邊一齊產生。"],
+    where: ["`mcp/src/envelope.rs`", "`mcp/src/envelope.rs`", "`mcp/src/envelope.rs`"],
+    sec: ["Opening needs both halves; every region of the envelope is authenticated.", "열려면 양쪽이 모두 필요하고, 봉투의 모든 부분이 인증됩니다.", "要兩邊都啱先開到；信封每一部分都有認證。"] },
+  attacks: { x: 560, y: 440, w: 150, h: 58, t: ["Attack demos", "공격 데모", "攻擊示範"], s: ["8 demos", "데모 8개", "8 個示範"],
+    what: ["Plays the attacker against the real channel code: downgrade, man in the middle, replay, tamper, reorder, non-canonical encodings, oversized frames. Classical-only is explained, not run.", "실제 채널 코드를 상대로 공격자 역할을 합니다. 다운그레이드, 중간자, 재전송, 변조, 순서 바꾸기, 비정규 인코딩, 초대형 프레임. 고전 암호만 쓰는 경우는 실행하지 않고 설명합니다.", "對住真正嘅通道程式碼扮攻擊者：降級、中間人、重放、竄改、調亂次序、非規範編碼、超大訊框。只用傳統密碼嗰個係解釋，唔會執行。"],
+    where: ["`mcp/src/attacks.rs`, tool `crack_run`", "`mcp/src/attacks.rs`, 도구 `crack_run`", "`mcp/src/attacks.rs`，工具 `crack_run`"],
+    sec: ["A test removes a check from the server and confirms the demo then reports NOT DEFENDED, so a pass means something.", "서버에서 검사를 하나 뺀 뒤 데모가 '방어 실패'를 보고하는지 테스트로 확인합니다. 그래서 통과에 의미가 있습니다.", "有個測試會拎走伺服器一項檢查，確認示範會報「未防禦」，所以合格先有意義。"] },
+  store: { x: 780, y: 440, w: 190, h: 58, t: ["~/.postquantumstudy", "~/.postquantumstudy", "~/.postquantumstudy"], s: ["files, mode 0600", "파일, 권한 0600", "檔案，權限 0600"],
+    what: ["One JSON file per wallet, the server's channel identity, and the installed copy of the program in `bin/`.", "지갑마다 JSON 파일 하나, 서버의 채널 신원, 그리고 `bin/`에 설치된 프로그램 사본이 있습니다.", "每個錢包一個 JSON 檔、伺服器嘅通道身份，同埋 `bin/` 入面安裝咗嘅程式副本。"],
+    where: ["`mcp/src/store.rs`", "`mcp/src/store.rs`", "`mcp/src/store.rs`"],
+    sec: ["Not encrypted at rest. Anyone who can read these files controls the wallets.", "저장 상태로는 암호화되지 않습니다. 이 파일을 읽을 수 있는 사람은 지갑을 통제합니다.", "靜態冇加密。讀到呢啲檔案嘅人就控制到啲錢包。"] },
+};
+// [from, to, style, label]
+const EDGES = [
+  ["claude", "stdio", "plain", ["spawns", "실행", "啟動"]],
+  ["cli", "stdio", "plain", null], ["cli", "http", "plain", null], ["cli", "pq", "pq", null],
+  ["cli", "model", "plain", ["TLS", "TLS", "TLS"]],
+  ["browser", "web", "plain", ["/api", "/api", "/api"]],
+  ["web", "stdio", "plain", null], ["web", "http", "plain", null], ["web", "pq", "pq", null],
+  ["stdio", "mcp", "plain", null], ["http", "mcp", "plain", null], ["pq", "mcp", "pq", null],
+  ["mcp", "wallet", "in", null], ["wallet", "envelope", "in", null], ["envelope", "attacks", "in", null],
+  ["attacks", "pq", "in", ["attacks", "공격", "攻擊"]],
+  ["attacks", "store", "in", ["reads, writes", "읽기, 쓰기", "讀寫"]],
+];
+
+// Logic flows. Step: [from, to, label, note, refused?]
+const FLOWS = [
+  { id: "handshake", t: ["Handshake", "핸드셰이크", "握手"],
+    actors: [["c", ["Client", "클라이언트", "客戶端"]], ["s", ["Server", "서버", "伺服器"]]],
+    steps: [
+      ["c", "s", ["ClientHello: X25519 key + ML-KEM key", "ClientHello: X25519 키 + ML-KEM 키", "ClientHello：X25519 鑰 + ML-KEM 鑰"],
+        ["The client offers only the hybrid suite. It sends a fresh X25519 key, a fresh ML-KEM-768 key (1184 bytes) and 32 random bytes. A classical-only suite is never offered, so there is nothing to downgrade to.", "클라이언트는 하이브리드 조합만 제안합니다. 새 X25519 키, 새 ML-KEM-768 키(1184바이트), 무작위 32바이트를 보냅니다. 고전 전용 조합은 제안하지 않으므로 다운그레이드할 대상이 없습니다.", "客戶端只提出混合套件。送出新嘅 X25519 鑰、新嘅 ML-KEM-768 鑰（1184 位元組）同 32 個隨機位元組。唔會提出純傳統套件，所以冇得降級。"]],
+      ["s", "s", ["decode strictly: one byte form per value", "엄격한 디코딩: 값마다 바이트 표현 하나", "嚴格解碼：每個值只有一種位元組形式"],
+        ["Lengths, version, suite order, key ranges and trailing bytes are checked before anything is hashed. This is the ABEL-001 lesson: two encodings of one value must not give two transcripts.", "해시하기 전에 길이, 버전, 조합 순서, 키 범위, 뒤에 붙은 바이트를 검사합니다. ABEL-001의 교훈입니다. 한 값의 두 인코딩이 두 개의 전사본을 만들면 안 됩니다.", "未做雜湊之前先檢查長度、版本、套件次序、鑰匙範圍同尾部多餘位元組。呢個係 ABEL-001 嘅教訓：同一個值嘅兩種編碼唔可以變成兩份記錄。"]],
+      ["s", "c", ["ServerHello: X25519 key + ML-KEM ciphertext + 2 signatures", "ServerHello: X25519 키 + ML-KEM 암호문 + 서명 2개", "ServerHello：X25519 鑰 + ML-KEM 密文 + 2 個簽名"],
+        ["The server encapsulates to the client's ML-KEM key (1088-byte ciphertext) and signs the hash of both hellos with Ed25519 and ML-DSA-65.", "서버는 클라이언트의 ML-KEM 키로 캡슐화하고(암호문 1088바이트), 두 hello의 해시에 Ed25519와 ML-DSA-65로 서명합니다.", "伺服器用客戶端嘅 ML-KEM 鑰封裝（密文 1088 位元組），再用 Ed25519 同 ML-DSA-65 簽兩個 hello 嘅雜湊。"]],
+      ["c", "c", ["check pinned key, then BOTH signatures", "고정된 키 확인 후 서명 둘 다 검증", "核對釘住嘅鑰匙，再驗證兩個簽名"],
+        ["The server's key must match the fingerprint the client pinned, and both signatures must verify. Requiring both means a forger has to break Ed25519 and ML-DSA.", "서버 키가 클라이언트가 고정해 둔 지문과 같아야 하고 두 서명이 모두 검증되어야 합니다. 둘 다 요구하므로 위조하려면 Ed25519와 ML-DSA를 모두 깨야 합니다.", "伺服器條鑰匙要同客戶端釘住嘅指紋一樣，兩個簽名都要驗證到。要求兩個都過，偽造者就要同時破解 Ed25519 同 ML-DSA。"]],
+      ["c", "c", ["derive keys from both secrets + transcript", "두 비밀값 + 전사본으로 키 유도", "由兩個秘密 + 記錄推導鑰匙"],
+        ["master = HKDF-SHA3-256(ML-KEM secret || X25519 secret), bound to the transcript hash. If either exchange holds, the keys stay secret. Changing any hello byte changes the keys.", "master = HKDF-SHA3-256(ML-KEM 비밀 || X25519 비밀)이며 전사본 해시에 묶입니다. 두 교환 중 하나만 안전해도 키는 비밀로 남습니다. hello의 어느 바이트를 바꿔도 키가 달라집니다.", "master = HKDF-SHA3-256(ML-KEM 秘密 || X25519 秘密)，並且綁定記錄雜湊。兩個交換只要有一個頂得住，鑰匙就保密。hello 改一個位元組，鑰匙都會唔同。"]],
+      ["c", "s", ["first encrypted record: client signature (optional allowlist)", "첫 암호화 레코드: 클라이언트 서명 (선택적 허용 목록)", "第一個加密記錄：客戶端簽名（可選白名單）"],
+        ["The client proves its own identity inside the encrypted channel. The server can restrict access to listed client keys.", "클라이언트는 암호화된 채널 안에서 자기 신원을 증명합니다. 서버는 등록된 클라이언트 키만 허용하도록 제한할 수 있습니다.", "客戶端喺加密通道入面證明自己身份。伺服器可以限制只接受名單上嘅客戶端鑰匙。"]],
+      ["c", "s", ["MCP messages in records", "레코드에 담긴 MCP 메시지", "放喺記錄入面嘅 MCP 訊息"],
+        ["From here every JSON-RPC message travels in an encrypted record, one direction key each way.", "이후 모든 JSON-RPC 메시지는 암호화된 레코드로 오가며 방향마다 키가 다릅니다.", "之後每個 JSON-RPC 訊息都用加密記錄傳送，每個方向一條鑰匙。"]],
+    ] },
+  { id: "record", t: ["Record layer", "레코드 계층", "記錄層"],
+    actors: [["a", ["Sender", "보내는 쪽", "發送方"]], ["w", ["Network", "네트워크", "網絡"]], ["b", ["Receiver", "받는 쪽", "接收方"]]],
+    steps: [
+      ["a", "a", ["seal with ChaCha20-Poly1305, nonce = counter", "ChaCha20-Poly1305로 봉인, 논스 = 카운터", "用 ChaCha20-Poly1305 封裝，nonce = 計數器"],
+        ["The nonce is the message number for that direction. The number is never sent; both sides count. The length and the direction are authenticated too.", "논스는 그 방향의 메시지 번호입니다. 번호는 전송하지 않고 양쪽이 각자 셉니다. 길이와 방향도 함께 인증됩니다.", "nonce 就係嗰個方向嘅訊息編號。編號唔會傳送，兩邊各自數。長度同方向都一齊認證。"]],
+      ["a", "w", ["length (4 bytes) + ciphertext + tag", "길이(4바이트) + 암호문 + 태그", "長度（4 位元組）+ 密文 + 標籤"],
+        ["One JSON-RPC message per frame, at most 1 MiB.", "프레임 하나에 JSON-RPC 메시지 하나, 최대 1 MiB입니다.", "一個訊框一個 JSON-RPC 訊息，最大 1 MiB。"]],
+      ["w", "b", ["frame arrives", "프레임 도착", "訊框到達"],
+        ["An attacker on the network can read, change, drop, repeat or reorder frames. The next three checks are what stops each of those.", "네트워크의 공격자는 프레임을 읽고, 바꾸고, 버리고, 반복하고, 순서를 바꿀 수 있습니다. 다음 세 가지 검사가 각각을 막습니다.", "網絡上嘅攻擊者可以讀、改、掉、重複或者調亂訊框。跟住三項檢查就係用嚟擋呢啲。"]],
+      ["b", "b", ["length within limit? checked before allocating", "길이가 한도 안인가? 메모리 할당 전에 검사", "長度喺限制之內？分配記憶體之前先檢查"],
+        ["A frame that claims to be 4 GiB is refused on its 4-byte prefix. In Abelian (ABEL-004) an oversized message was allocated first.", "4 GiB라고 주장하는 프레임은 4바이트 접두부만 보고 거부합니다. Abelian(ABEL-004)에서는 초대형 메시지를 먼저 할당했습니다.", "聲稱有 4 GiB 嘅訊框，睇 4 位元組前綴就拒絕。Abelian（ABEL-004）嗰陣係先分配咗記憶體。"]],
+      ["b", "b", ["tag valid with MY counter?", "내 카운터로 태그가 맞는가?", "用我自己嘅計數器，標籤啱唔啱？"],
+        ["The receiver decrypts with its own next number. A changed bit, a repeated frame or a frame out of order all fail the same check.", "받는 쪽은 자기가 센 다음 번호로 복호화합니다. 비트가 바뀐 프레임, 반복된 프레임, 순서가 틀린 프레임 모두 같은 검사에서 실패합니다.", "接收方用自己數到嘅下一個編號解密。改咗一個位元、重複咗、或者次序錯咗嘅訊框，全部喺同一項檢查失敗。"]],
+      ["b", "w", ["on any failure: say nothing, close", "실패하면 아무 응답 없이 종료", "一有失敗：乜都唔講，直接關閉"],
+        ["No error message goes back, so an attacker learns nothing from a failed attempt. The session is over.", "오류 메시지를 돌려주지 않으므로 공격자는 실패한 시도에서 아무것도 얻지 못합니다. 세션은 끝납니다.", "唔會回覆錯誤訊息，攻擊者由失敗嘅嘗試學唔到嘢。會話就此完結。"], true],
+      ["a", "a", ["after 2^20 messages: new keys", "2^20개 메시지 뒤: 새 키", "2^20 個訊息之後：換新鑰匙"],
+        ["Keys are replaced by a one-way step, so a long session does not keep using one key.", "키는 일방향 단계로 교체되어 긴 세션이 한 키를 계속 쓰지 않습니다.", "鑰匙用單向步驟更換，長會話唔會一直用同一條。"]],
+    ] },
+  { id: "sign", t: ["Sign and verify", "서명과 검증", "簽署同驗證"],
+    actors: [["u", ["Caller", "호출자", "呼叫者"]], ["s", ["Server", "서버", "伺服器"]], ["d", ["Disk", "디스크", "磁碟"]]],
+    steps: [
+      ["u", "s", ["wallet_create", "wallet_create", "wallet_create"],
+        ["Ask for a new wallet, with an optional label.", "새 지갑을 요청합니다. 이름표는 선택입니다.", "要求開一個新錢包，可以加標籤。"]],
+      ["s", "s", ["32 random bytes → 24 words → ML-DSA-87 key", "무작위 32바이트 → 24단어 → ML-DSA-87 키", "32 個隨機位元組 → 24 個字 → ML-DSA-87 鑰"],
+        ["Entropy becomes a BIP-39 mnemonic, the mnemonic a seed, and a domain-separated SHA3-256 of the seed becomes the ML-DSA-87 key. Intermediate secrets are wiped.", "엔트로피가 BIP-39 니모닉이 되고, 니모닉이 시드가 되며, 시드를 도메인 분리해 SHA3-256으로 해시한 값이 ML-DSA-87 키가 됩니다. 중간 비밀값은 지웁니다.", "熵變成 BIP-39 助記詞，助記詞變成種子，種子經過分域嘅 SHA3-256 變成 ML-DSA-87 鑰匙。中間嘅秘密會抹走。"]],
+      ["s", "d", ["save wallet file (0600)", "지갑 파일 저장 (0600)", "儲存錢包檔（0600）"],
+        ["The mnemonic is stored on disk. It is the only copy of the secret.", "니모닉은 디스크에 저장됩니다. 비밀의 유일한 사본입니다.", "助記詞存喺磁碟。呢個係秘密嘅唯一副本。"]],
+      ["s", "u", ["address + public keys (no mnemonic)", "주소 + 공개 키 (니모닉 없음)", "地址 + 公鑰（冇助記詞）"],
+        ["The reply holds public values only. In Abelian (ABEL-002) wallet creation printed seed material; here a test searches every output and the log for it.", "응답에는 공개 값만 들어 있습니다. Abelian(ABEL-002)에서는 지갑 생성이 시드를 출력했습니다. 여기서는 테스트가 모든 출력과 로그에서 시드를 찾아봅니다.", "回覆只有公開嘅值。Abelian（ABEL-002）開錢包嗰陣印咗種子出嚟；呢度有測試喺所有輸出同日誌搵佢。"]],
+      ["u", "s", ["sign_message(wallet, message)", "sign_message(지갑, 메시지)", "sign_message(錢包, 訊息)"],
+        ["The server loads the wallet, signs with ML-DSA-87 and wipes the key again.", "서버가 지갑을 불러와 ML-DSA-87로 서명하고 키를 다시 지웁니다.", "伺服器載入錢包，用 ML-DSA-87 簽名，之後再抹走鑰匙。"]],
+      ["s", "u", ["signature (4627 bytes) + public key", "서명 (4627바이트) + 공개 키", "簽名（4627 位元組）+ 公鑰"],
+        ["The public key comes with it because ML-DSA cannot recover a key from a signature, unlike ECDSA.", "ML-DSA는 ECDSA와 달리 서명에서 키를 복구할 수 없으므로 공개 키를 함께 돌려줍니다.", "ML-DSA 唔似 ECDSA，冇得由簽名還原鑰匙，所以公鑰會一齊交返。"]],
+      ["u", "s", ["verify_message(public key, message, signature, address)", "verify_message(공개 키, 메시지, 서명, 주소)", "verify_message(公鑰, 訊息, 簽名, 地址)"],
+        ["Verification needs no secret, so anyone can do it.", "검증에는 비밀이 필요 없으므로 누구나 할 수 있습니다.", "驗證唔使秘密，邊個都做到。"]],
+      ["s", "u", ["signature valid AND key hashes to address", "서명 유효 그리고 키 해시가 주소와 일치", "簽名有效，而且鑰匙雜湊等於地址"],
+        ["Two checks: the signature fits the message and key, and the key belongs to the claimed address. Change one character of the message and the first check fails.", "검사는 두 가지입니다. 서명이 메시지와 키에 맞는지, 키가 주장하는 주소의 것인지. 메시지를 한 글자만 바꿔도 첫 검사가 실패합니다.", "有兩項檢查：簽名同訊息、鑰匙對唔對；鑰匙係咪屬於聲稱嘅地址。訊息改一個字，第一項就失敗。"]],
+    ] },
+  { id: "attack", t: ["A refused attack", "거부되는 공격", "被拒絕嘅攻擊"],
+    actors: [["c", ["Client", "클라이언트", "客戶端"]], ["m", ["Attacker", "공격자", "攻擊者"]], ["s", ["Server", "서버", "伺服器"]]],
+    steps: [
+      ["c", "m", ["ClientHello", "ClientHello", "ClientHello"],
+        ["The attacker sits in the middle and sees every byte.", "공격자는 중간에 앉아 모든 바이트를 봅니다.", "攻擊者坐喺中間，每個位元組都睇到。"]],
+      ["m", "s", ["same hello, one ML-KEM coefficient + q", "같은 hello, ML-KEM 계수 하나에 + q", "同一個 hello，其中一個 ML-KEM 係數 + q"],
+        ["The value is the same number mod q but different bytes. If the server accepted it, both sides would agree on the key yet disagree on the transcript.", "mod q로는 같은 수이지만 바이트가 다릅니다. 서버가 받아들이면 양쪽이 키는 같고 전사본은 다르게 됩니다.", "mod q 係同一個數，但位元組唔同。伺服器如果接受，兩邊鑰匙一樣但記錄唔同。"], true],
+      ["s", "m", ["no ServerHello, connection closed", "ServerHello 없음, 연결 종료", "冇 ServerHello，連線關閉"],
+        ["The decoder rejects a coefficient outside its canonical range. This is the `canonical` demo, the same class of bug as ABEL-001.", "디코더가 정규 범위를 벗어난 계수를 거부합니다. `canonical` 데모이며 ABEL-001과 같은 종류의 버그입니다.", "解碼器拒絕超出規範範圍嘅係數。呢個係 `canonical` 示範，同 ABEL-001 屬同一類漏洞。"], true],
+      ["m", "c", ["ServerHello signed with the attacker's key", "공격자 키로 서명한 ServerHello", "用攻擊者鑰匙簽名嘅 ServerHello"],
+        ["Second try: pretend to be the server.", "두 번째 시도: 서버인 척합니다.", "第二次嘗試：扮伺服器。"], true],
+      ["c", "m", ["refused: key does not match the pinned fingerprint", "거부: 키가 고정된 지문과 다름", "拒絕：鑰匙同釘住嘅指紋唔同"],
+        ["The client knows the real server's key in advance, and the signature covers the whole transcript. This is the `mitm` demo.", "클라이언트는 진짜 서버의 키를 미리 알고 있고 서명은 전사본 전체를 덮습니다. `mitm` 데모입니다.", "客戶端一早知道真伺服器條鑰匙，簽名亦覆蓋成份記錄。呢個係 `mitm` 示範。"], true],
+      ["m", "s", ["replay a recorded encrypted frame", "기록해 둔 암호화 프레임 재전송", "重放錄低咗嘅加密訊框"],
+        ["Third try: record a real request and send it again.", "세 번째 시도: 실제 요청을 기록했다가 다시 보냅니다.", "第三次嘗試：錄低一個真請求再送多次。"], true],
+      ["s", "m", ["no reply, session closed", "응답 없음, 세션 종료", "冇回覆，會話關閉"],
+        ["The copy is decrypted with the next message number, so the tag fails. This is the `replay` demo.", "복사본은 다음 메시지 번호로 복호화되므로 태그가 맞지 않습니다. `replay` 데모입니다.", "副本會用下一個訊息編號解密，所以標籤唔啱。呢個係 `replay` 示範。"], true],
+    ] },
+  { id: "install", t: ["Install into Claude Code", "Claude Code에 설치", "安裝落 Claude Code"],
+    actors: [["u", ["You", "사용자", "你"]], ["p", ["pqmcp", "pqmcp", "pqmcp"]], ["c", ["Claude Code", "Claude Code", "Claude Code"]]],
+    steps: [
+      ["u", "p", ["pqmcp install", "pqmcp install", "pqmcp install"],
+        ["Or `make install`, which builds the program first.", "또는 `make install`. 프로그램을 먼저 빌드합니다.", "或者 `make install`，會先編譯程式。"]],
+      ["p", "p", ["copy itself to ~/.postquantumstudy/bin", "자신을 ~/.postquantumstudy/bin에 복사", "將自己複製去 ~/.postquantumstudy/bin"],
+        ["A stable path, so the registration keeps working after the build folder is cleaned.", "빌드 폴더를 지워도 등록이 유지되도록 고정된 경로에 둡니다.", "用固定路徑，清咗編譯資料夾之後登記都仲有效。"]],
+      ["p", "c", ["claude mcp add pqmcp -- …/pqmcp stdio", "claude mcp add pqmcp -- …/pqmcp stdio", "claude mcp add pqmcp -- …/pqmcp stdio"],
+        ["Registration goes through Claude Code's own command. No configuration file is edited by hand.", "등록은 Claude Code 자체 명령으로 합니다. 설정 파일을 직접 고치지 않습니다.", "用 Claude Code 自己嘅指令登記，唔會手改設定檔。"]],
+      ["p", "u", ["prints sample prompts", "샘플 프롬프트 출력", "印出示範提示"],
+        ["For example: “Create a post-quantum wallet called alice”, “Sign the message … with alice”, “Verify that signature”.", "예: “alice라는 양자내성 지갑을 만들어 줘”, “alice로 … 메시지에 서명해 줘”, “그 서명을 검증해 줘”.", "例如：「開一個叫 alice 嘅後量子錢包」、「用 alice 簽 … 呢個訊息」、「驗證嗰個簽名」。"]],
+      ["u", "c", ["ask in plain words", "말로 요청", "用說話叫佢做"],
+        ["Start `claude`, check `/mcp`, then just ask.", "`claude`를 시작하고 `/mcp`로 확인한 뒤 그냥 요청하면 됩니다.", "開 `claude`，用 `/mcp` 睇下，之後直接問。"]],
+      ["c", "p", ["spawns pqmcp, calls tools over stdio", "pqmcp 실행, stdio로 도구 호출", "啟動 pqmcp，經 stdio 呼叫工具"],
+        ["Claude Code runs the program and talks MCP to it on a local pipe.", "Claude Code가 프로그램을 실행하고 로컬 파이프로 MCP 통신을 합니다.", "Claude Code 行個程式，經本機管道用 MCP 同佢溝通。"]],
+    ] },
+];
+
+const NS = "http://www.w3.org/2000/svg";
+const el = (tag, attrs = {}, text) => {
+  const e = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  if (text != null) e.textContent = text;
+  return e;
+};
+const esc = (s) => s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+// `code` spans in notes.
+const rich = (s) => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>");
+
+let lang = 0, selected = "pq", flow = 0, step = 0, timer = null;
+const tr = (triple) => triple[lang];
+const ui = (key, ...args) => args.reduce((s, a, i) => s.replace(`{${i}}`, a), UI[key][lang]);
+
+function detectLang() {
+  try {
+    const saved = localStorage.getItem("pq-arch.lang");
+    if (LANGS.includes(saved)) return LANGS.indexOf(saved);
+  } catch (_) { /* storage may be unavailable */ }
+  for (const tag of navigator.languages || [navigator.language || "en"]) {
+    const t = tag.toLowerCase();
+    if (t.startsWith("ko")) return 1;
+    if (t.startsWith("yue") || t === "zh-hk" || t === "zh-mo" || t.startsWith("zh-hant-hk")) return 2;
+    if (t.startsWith("en")) return 0;
+  }
+  return 0;
+}
+
+function drawArch() {
+  const svg = document.getElementById("arch");
+  svg.replaceChildren();
+  svg.setAttribute("aria-label", ui("p.arch"));
+  const defs = el("defs");
+  for (const [id, color] of [["ah", "var(--line2)"], ["ahon", "var(--mint)"]]) {
+    const m = el("marker", { id, viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: "auto-start-reverse" });
+    m.append(el("path", { d: "M0,0 L10,5 L0,10 z", fill: color }));
+    defs.append(m);
+  }
+  svg.append(defs);
+  svg.append(el("rect", { class: "zone", x: 14, y: 262, width: 722, height: 110, rx: 14 }));
+  svg.append(el("text", { class: "zlabel", x: 26, y: 280 }, ["transports", "전송 방식", "傳輸方式"][lang]));
+  svg.append(el("rect", { class: "zone", x: 14, y: 400, width: 722, height: 124, rx: 14 }));
+  svg.append(el("text", { class: "zlabel", x: 26, y: 418 }, ["pqmcp server", "pqmcp 서버", "pqmcp 伺服器"][lang]));
+
+  for (const [a, b, style, label] of EDGES) {
+    const A = NODES[a], B = NODES[b];
+    const on = a === selected || b === selected;
+    let x1, y1, x2, y2;
+    if (Math.abs(A.y - B.y) < 10) { // same row
+      const right = B.x > A.x;
+      x1 = right ? A.x + A.w : A.x; x2 = right ? B.x : B.x + B.w; y1 = y2 = A.y + A.h / 2;
+    } else {
+      const down = B.y > A.y;
+      x1 = A.x + A.w / 2; y1 = down ? A.y + A.h : A.y;
+      x2 = B.x + B.w / 2; y2 = down ? B.y : B.y + B.h;
+      // spread the three fan-outs so lines do not overlap
+      if (a === "cli" || a === "web") { x1 += (B.x - A.x) / 12; }
+      if (b === "stdio" || b === "http" || b === "pq") { x2 += (A.x - B.x) / 14; }
+      if (b === "mcp") { x2 = B.x + B.w / 2 + (A.x - 280) / 9; }
+    }
+    svg.append(el("line", { class: `edge ${style}${on ? " on" : ""}`, x1, y1, x2, y2, "marker-end": `url(#${on ? "ahon" : "ah"})` }));
+    if (label) {
+      const flat = y1 === y2;
+      svg.append(el("text", {
+        class: "elabel", x: (x1 + x2) / 2 + (flat ? 0 : 6), y: (y1 + y2) / 2 - (flat ? 9 : 5),
+        "text-anchor": flat ? "middle" : "start",
+      }, tr(label)));
+    }
+  }
+  for (const [id, n] of Object.entries(NODES)) {
+    const g = el("g", { class: `node${id === selected ? " on" : ""}${n.ext ? " ext" : ""}`, tabindex: 0, role: "button", "aria-pressed": id === selected });
+    g.append(el("rect", { x: n.x, y: n.y, width: n.w, height: n.h, rx: 10 }));
+    g.append(el("text", { class: "t", x: n.x + 12, y: n.y + 24 }, tr(n.t)));
+    g.append(el("text", { class: "sub", x: n.x + 12, y: n.y + 43 }, tr(n.s)));
+    const pick = () => { selected = id; drawArch(); drawDetail(); };
+    g.addEventListener("click", pick);
+    g.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } });
+    svg.append(g);
+  }
+}
+
+function drawDetail() {
+  const n = NODES[selected];
+  document.getElementById("detail").innerHTML =
+    `<h3>${esc(tr(n.t))}</h3><p class="mono" style="color:var(--muted)">${esc(tr(n.s))}</p>
+     <dl><div><dt>${esc(ui("d.what"))}</dt><dd>${rich(tr(n.what))}</dd></div>
+     <div><dt>${esc(ui("d.where"))}</dt><dd>${rich(tr(n.where))}</dd></div>
+     <div><dt>${esc(ui("d.sec"))}</dt><dd>${rich(tr(n.sec))}</dd></div></dl>`;
+}
+
+function drawTabs() {
+  const tabs = document.getElementById("tabs");
+  tabs.replaceChildren();
+  FLOWS.forEach((f, i) => {
+    const b = document.createElement("button");
+    b.textContent = tr(f.t);
+    b.setAttribute("role", "tab");
+    b.setAttribute("aria-selected", i === flow);
+    b.addEventListener("click", () => { stop(); flow = i; step = 0; drawTabs(); drawSeq(); });
+    tabs.append(b);
+  });
+}
+
+function drawSeq() {
+  const f = FLOWS[flow];
+  const svg = document.getElementById("seq");
+  const W = 1000, top = 64, rowH = 52, H = top + f.steps.length * rowH + 24;
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  svg.setAttribute("aria-label", tr(f.t));
+  svg.replaceChildren();
+  const defs = el("defs");
+  for (const [id, color] of [["sh", "var(--line2)"], ["shd", "var(--muted)"], ["shn", "var(--mint)"], ["shb", "var(--amber)"]]) {
+    const m = el("marker", { id, viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 8, markerHeight: 8, orient: "auto" });
+    m.append(el("path", { d: "M0,0 L10,5 L0,10 z", fill: color }));
+    defs.append(m);
+  }
+  svg.append(defs);
+  const xs = {};
+  f.actors.forEach(([id, name], i) => {
+    const x = 150 + i * ((W - 300) / Math.max(1, f.actors.length - 1));
+    xs[id] = x;
+    svg.append(el("line", { class: "lane", x1: x, y1: 44, x2: x, y2: H - 10 }));
+    const g = el("g", { class: "actor" });
+    g.append(el("rect", { x: x - 70, y: 10, width: 140, height: 32, rx: 9 }));
+    g.append(el("text", { x, y: 31 }, tr(name)));
+    svg.append(g);
+  });
+  f.steps.forEach(([from, to, label, , bad], i) => {
+    const y = top + i * rowH + 22;
+    const state = i < step ? "done" : i === step ? "now" : "todo";
+    const g = el("g", { class: `step ${state}${bad ? " bad" : ""}`, tabindex: 0, role: "button" });
+    const head = state === "now" ? (bad ? "shb" : "shn") : state === "done" ? "shd" : "sh";
+    if (from === to) {
+      const x = xs[from];
+      const text = tr(label);
+      // Wide (CJK) characters take about twice the room of Latin ones.
+      const units = [...text].reduce((n, ch) => n + (ch.codePointAt(0) > 0x2e7f ? 12.6 : 6.9), 0);
+      const w = Math.min(Math.max(150, units + 34), 640);
+      const left = Math.max(8, Math.min(W - w - 8, x - w / 2));
+      g.append(el("rect", { class: "box ln", x: left, y: y - 17, width: w, height: 30, rx: 8 }));
+      g.append(el("text", { x: left + w / 2, y: y + 3, "text-anchor": "middle" }, text));
+    } else {
+      const x1 = xs[from], x2 = xs[to];
+      g.append(el("line", { class: "ln", x1, y1: y + 8, x2: x2 + (x2 > x1 ? -2 : 2), y2: y + 8, "marker-end": `url(#${head})` }));
+      g.append(el("text", { x: (x1 + x2) / 2, y: y - 1, "text-anchor": "middle" }, tr(label)));
+    }
+    // generous hit area
+    g.append(el("rect", { x: 0, y: y - 22, width: W, height: rowH - 4, fill: "transparent" }));
+    const go = () => { stop(); step = i; drawSeq(); };
+    g.addEventListener("click", go);
+    g.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } });
+    svg.append(g);
+  });
+  const [, , label, note, bad] = f.steps[step];
+  document.getElementById("note").innerHTML =
+    `<span class="tagk${bad ? " bad" : ""}">${step + 1} · ${esc(tr(f.t))}${bad ? " · " + esc(ui("refused")) : ""}</span>
+     <p><b>${rich(tr(label))}</b></p><p>${rich(tr(note))}</p>`;
+  document.getElementById("count").textContent = ui("count", step + 1, f.steps.length);
+  document.getElementById("prev").disabled = step === 0;
+  document.getElementById("next").disabled = step === f.steps.length - 1;
+}
+
+function stop() {
+  clearInterval(timer); timer = null;
+  document.getElementById("play").textContent = ui("b.play");
+}
+function play() {
+  if (timer) return stop();
+  const n = FLOWS[flow].steps.length;
+  if (step === n - 1) step = 0;
+  drawSeq();
+  document.getElementById("play").textContent = ui("b.stop");
+  timer = setInterval(() => {
+    if (step >= n - 1) return stop();
+    step += 1; drawSeq();
+  }, 2200);
+}
+
+function applyLang() {
+  document.documentElement.lang = LANGS[lang];
+  document.title = UI.title[lang];
+  for (const e of document.querySelectorAll("[data-t]")) e.textContent = ui(e.dataset.t);
+  for (const b of document.querySelectorAll("[data-lang]")) b.setAttribute("aria-pressed", b.dataset.lang === LANGS[lang]);
+  if (timer) document.getElementById("play").textContent = ui("b.stop");
+  drawArch(); drawDetail(); drawTabs(); drawSeq();
+}
+
+for (const b of document.querySelectorAll("[data-lang]")) {
+  b.addEventListener("click", () => {
+    lang = LANGS.indexOf(b.dataset.lang);
+    try { localStorage.setItem("pq-arch.lang", LANGS[lang]); } catch (_) { /* fine without it */ }
+    applyLang();
+  });
+}
+document.getElementById("prev").addEventListener("click", () => { stop(); step = Math.max(0, step - 1); drawSeq(); });
+document.getElementById("next").addEventListener("click", () => { stop(); step = Math.min(FLOWS[flow].steps.length - 1, step + 1); drawSeq(); });
+document.getElementById("play").addEventListener("click", play);
+document.addEventListener("keydown", (e) => {
+  if (e.target.closest("button, .node, .step")) return;
+  if (e.key === "ArrowRight") document.getElementById("next").click();
+  if (e.key === "ArrowLeft") document.getElementById("prev").click();
+});
+
+lang = detectLang();
+applyLang();
+</script>
+</body>
+</html>

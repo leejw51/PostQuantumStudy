@@ -13,7 +13,7 @@ does not protect.
 | `mcp/` | MCP server, hybrid channel, wallet, attack demos | `pq-mcp` |
 | `cli/` | MCP client for all three transports, self-test | `pq-cli` |
 | `web/` | axum backend + Rust/WASM page for testing the server | `pq-web` |
-| `docs/` | [SPEC.md](docs/SPEC.md) (written first), [WORKLOG.md](docs/WORKLOG.md) | |
+| `docs/` | [SPEC.md](docs/SPEC.md) (written first), [WORKLOG.md](docs/WORKLOG.md), [architecture.html](docs/architecture.html) (interactive map and logic flows; open it in a browser; English, Korean, Cantonese) | |
 
 Wallets and identities are stored in `~/.postquantumstudy` (override with
 `--data-dir` or `$PQSTUDY_HOME`).
