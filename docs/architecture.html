@@ -114,7 +114,7 @@
   <p data-t="p.arch"></p>
   <div class="grid2">
     <div>
-      <div class="scroll"><svg id="arch" viewBox="0 0 1000 560" role="img"></svg></div>
+      <div class="scroll"><svg id="arch" viewBox="0 0 1000 620" role="img"></svg></div>
       <div class="legend">
         <span><i></i><span data-t="lg.pq"></span></span>
         <span><i class="d"></i><span data-t="lg.plain"></span></span>
@@ -184,11 +184,11 @@ const NODES = {
     what: ["Starts the server as a child process and calls its tools when you ask in plain words.", "서버를 자식 프로세스로 띄우고, 말로 요청하면 도구를 호출합니다.", "將伺服器當子程序開，你用說話叫佢就會呼叫工具。"],
     where: ["registered by `pqmcp install` (runs `claude mcp add`)", "`pqmcp install`로 등록 (`claude mcp add` 실행)", "用 `pqmcp install` 登記（會行 `claude mcp add`）"],
     sec: ["Local pipe, plaintext. What Claude reads from a tool goes to the model provider.", "로컬 파이프, 평문입니다. Claude가 도구에서 읽은 내용은 모델 제공자에게 전달됩니다.", "本機管道，明文。Claude 喺工具讀到嘅嘢會送去模型供應商。"] },
-  cli: { x: 280, y: 40, w: 190, h: 58, t: ["pq-cli", "pq-cli", "pq-cli"], s: ["test client, chat", "테스트 클라이언트, 채팅", "測試客戶端、聊天"],
+  cli: { x: 530, y: 40, w: 190, h: 58, t: ["pq-cli", "pq-cli", "pq-cli"], s: ["test client, chat", "테스트 클라이언트, 채팅", "測試客戶端、聊天"],
     what: ["Calls tools over any transport, runs the attack demos and a 47-point MCP self-test, and has a chat mode where a model calls the tools.", "모든 전송 방식으로 도구를 호출하고, 공격 데모와 47개 항목 MCP 자가 점검을 실행하며, 모델이 도구를 호출하는 채팅 모드가 있습니다.", "可以用任何傳輸方式呼叫工具，行攻擊示範同 47 項 MCP 自我測試，仲有畀模型呼叫工具嘅聊天模式。"],
     where: ["`cli/` (client.rs, chat.rs, selftest.rs)", "`cli/` (client.rs, chat.rs, selftest.rs)", "`cli/`（client.rs、chat.rs、selftest.rs）"],
     sec: ["In chat mode the mnemonic tools are never offered to the model, and deleting a wallet asks first.", "채팅 모드에서는 니모닉 도구를 모델에 주지 않고, 지갑 삭제는 먼저 확인을 받습니다.", "聊天模式唔會將助記詞工具交畀模型，刪錢包之前會先問。"] },
-  browser: { x: 530, y: 40, w: 190, h: 58, t: ["Browser", "브라우저", "瀏覽器"], s: ["Rust/WASM + three.js", "Rust/WASM + three.js", "Rust/WASM + three.js"],
+  browser: { x: 280, y: 40, w: 190, h: 58, t: ["Browser", "브라우저", "瀏覽器"], s: ["Rust/WASM + three.js", "Rust/WASM + three.js", "Rust/WASM + three.js"],
     what: ["The test console: wallets, sign and verify, envelopes, attack demos with 3D playback, the docs, an MCP inspector.", "테스트 콘솔입니다. 지갑, 서명과 검증, 봉투, 3D로 재생되는 공격 데모, 문서, MCP 인스펙터가 있습니다.", "測試控制台：錢包、簽署同驗證、信封、有 3D 重播嘅攻擊示範、文件、MCP 檢視器。"],
     where: ["`web/frontend/` (src/main.rs, i18n.rs, md.rs, viz.js)", "`web/frontend/` (src/main.rs, i18n.rs, md.rs, viz.js)", "`web/frontend/`（src/main.rs、i18n.rs、md.rs、viz.js）"],
     sec: ["Never talks to the MCP server itself; every request goes to the backend on loopback.", "MCP 서버와 직접 통신하지 않습니다. 모든 요청은 루프백의 백엔드로 갑니다.", "唔會直接同 MCP 伺服器傾；所有請求都去 loopback 上面嘅後端。"] },
@@ -196,7 +196,7 @@ const NODES = {
     what: ["The model behind `pq-cli chat`. It decides which tool to call; the CLI runs the call and sends the result back.", "`pq-cli chat` 뒤의 모델입니다. 어떤 도구를 부를지 모델이 정하고, CLI가 실행해 결과를 돌려줍니다.", "`pq-cli chat` 背後嘅模型。佢決定叫邊個工具；CLI 執行之後將結果送返去。"],
     where: ["outside this project", "이 프로젝트 밖", "呢個項目之外"],
     sec: ["Classical TLS. Outside the post-quantum channel: anything a tool returns to the model can be recorded.", "고전 TLS입니다. 양자내성 채널 밖이므로 도구가 모델에 돌려준 내용은 기록될 수 있습니다.", "傳統 TLS。喺後量子通道之外：工具交畀模型嘅嘢都可以被記錄。"] },
-  web: { x: 530, y: 160, w: 190, h: 58, t: ["pq-web", "pq-web", "pq-web"], s: ["axum backend", "axum 백엔드", "axum 後端"],
+  web: { x: 280, y: 160, w: 190, h: 58, t: ["pq-web", "pq-web", "pq-web"], s: ["axum backend", "axum 백엔드", "axum 後端"],
     what: ["Serves the page and is the MCP client for it. Starts its own server child, runs live attacks and the ASA-2026-001 checks against it.", "페이지를 제공하고 페이지 대신 MCP 클라이언트 역할을 합니다. 서버를 자식으로 띄우고, 그 서버에 실제 공격과 ASA-2026-001 점검을 실행합니다.", "提供網頁，並且代網頁做 MCP 客戶端。自己開一個伺服器子程序，對佢做實時攻擊同 ASA-2026-001 檢查。"],
     where: ["`web/src/main.rs` (routes under `/api`)", "`web/src/main.rs` (`/api` 아래 라우트)", "`web/src/main.rs`（`/api` 下面嘅路由）"],
     sec: ["Loopback only, Host and Origin checked, no login. A local testing tool, not a service.", "루프백 전용이고 Host와 Origin을 검사하며 로그인은 없습니다. 서비스가 아니라 로컬 테스트 도구입니다.", "只限 loopback，會檢查 Host 同 Origin，冇登入。係本機測試工具，唔係服務。"] },
@@ -212,23 +212,23 @@ const NODES = {
     what: ["A hybrid handshake (X25519 + ML-KEM-768, signed with Ed25519 + ML-DSA-65), then every JSON-RPC message in an encrypted, numbered record.", "하이브리드 핸드셰이크(X25519 + ML-KEM-768, Ed25519 + ML-DSA-65 서명) 뒤에 모든 JSON-RPC 메시지를 암호화되고 번호가 매겨진 레코드에 담습니다.", "混合握手（X25519 + ML-KEM-768，用 Ed25519 + ML-DSA-65 簽名），之後每個 JSON-RPC 訊息都放入加密、有編號嘅記錄。"],
     where: ["`mcp/src/channel/` (handshake.rs, record.rs, identity.rs, io.rs)", "`mcp/src/channel/` (handshake.rs, record.rs, identity.rs, io.rs)", "`mcp/src/channel/`（handshake.rs、record.rs、identity.rs、io.rs）"],
     sec: ["The only transport that stays secret if X25519 is broken later. An attacker needs to break both halves.", "나중에 X25519가 깨져도 비밀이 유지되는 유일한 전송 방식입니다. 공격자는 양쪽을 모두 깨야 합니다.", "就算 X25519 遲啲被破解都仲保密嘅唯一傳輸方式。攻擊者要兩邊都破先得。"] },
-  mcp: { x: 50, y: 440, w: 150, h: 58, t: ["MCP layer", "MCP 계층", "MCP 層"], s: ["rmcp SDK", "rmcp SDK", "rmcp SDK"],
+  mcp: { x: 50, y: 432, w: 650, h: 58, t: ["MCP layer", "MCP 계층", "MCP 層"], s: ["rmcp SDK", "rmcp SDK", "rmcp SDK"],
     what: ["Tools (15), resources, prompts, completion, logging, progress, pagination. The same server object behind all three transports.", "도구 15개, 리소스, 프롬프트, 자동완성, 로깅, 진행 상황, 페이지네이션. 세 전송 방식 뒤에 같은 서버 객체가 있습니다.", "工具 15 個、資源、提示、補全、日誌、進度、分頁。三種傳輸背後係同一個伺服器物件。"],
     where: ["`mcp/src/server.rs`", "`mcp/src/server.rs`", "`mcp/src/server.rs`"],
     sec: ["The library is held at log level info: below that it logs whole messages, which could include a mnemonic.", "라이브러리 로그 수준을 info로 고정합니다. 그 아래에서는 메시지 전체를 기록해 니모닉이 들어갈 수 있기 때문입니다.", "函式庫嘅日誌級別固定喺 info：再低就會記錄成個訊息，入面可能有助記詞。"] },
-  wallet: { x: 220, y: 440, w: 150, h: 58, t: ["Wallet", "지갑", "錢包"], s: ["ML-DSA-87", "ML-DSA-87", "ML-DSA-87"],
+  wallet: { x: 510, y: 520, w: 190, h: 58, t: ["Wallet", "지갑", "錢包"], s: ["ML-DSA-87", "ML-DSA-87", "ML-DSA-87"],
     what: ["Random wallet from a 24-word mnemonic, sign a message, verify a signature against a public key and an address.", "24단어 니모닉으로 무작위 지갑을 만들고, 메시지에 서명하고, 공개 키와 주소로 서명을 검증합니다.", "由 24 個字嘅助記詞生成隨機錢包，簽訊息，用公鑰同地址驗證簽名。"],
     where: ["`mcp/src/wallet.rs`", "`mcp/src/wallet.rs`", "`mcp/src/wallet.rs`"],
     sec: ["Seeds and the mnemonic are wiped from memory after use. The address looks like an EVM address but cannot receive chain funds.", "시드와 니모닉은 사용 후 메모리에서 지웁니다. 주소는 EVM 주소처럼 보이지만 체인 자산을 받을 수 없습니다.", "種子同助記詞用完會喺記憶體抹走。地址似 EVM 地址，但係收唔到鏈上資產。"] },
-  envelope: { x: 390, y: 440, w: 150, h: 58, t: ["Envelope", "봉투", "信封"], s: ["ECDH + ML-KEM-1024", "ECDH + ML-KEM-1024", "ECDH + ML-KEM-1024"],
+  envelope: { x: 280, y: 520, w: 190, h: 58, t: ["Envelope", "봉투", "信封"], s: ["ECDH + ML-KEM-1024", "ECDH + ML-KEM-1024", "ECDH + ML-KEM-1024"],
     what: ["Encrypts a short secret to a wallet. The key comes from both a secp256k1 exchange and ML-KEM-1024.", "짧은 비밀을 지갑 앞으로 암호화합니다. 키는 secp256k1 교환과 ML-KEM-1024 양쪽에서 나옵니다.", "將短秘密加密畀一個錢包。條鑰匙由 secp256k1 交換同 ML-KEM-1024 兩邊一齊產生。"],
     where: ["`mcp/src/envelope.rs`", "`mcp/src/envelope.rs`", "`mcp/src/envelope.rs`"],
     sec: ["Opening needs both halves; every region of the envelope is authenticated.", "열려면 양쪽이 모두 필요하고, 봉투의 모든 부분이 인증됩니다.", "要兩邊都啱先開到；信封每一部分都有認證。"] },
-  attacks: { x: 560, y: 440, w: 150, h: 58, t: ["Attack demos", "공격 데모", "攻擊示範"], s: ["8 demos", "데모 8개", "8 個示範"],
+  attacks: { x: 50, y: 520, w: 190, h: 58, t: ["Attack demos", "공격 데모", "攻擊示範"], s: ["8 demos", "데모 8개", "8 個示範"],
     what: ["Plays the attacker against the real channel code: downgrade, man in the middle, replay, tamper, reorder, non-canonical encodings, oversized frames. Classical-only is explained, not run.", "실제 채널 코드를 상대로 공격자 역할을 합니다. 다운그레이드, 중간자, 재전송, 변조, 순서 바꾸기, 비정규 인코딩, 초대형 프레임. 고전 암호만 쓰는 경우는 실행하지 않고 설명합니다.", "對住真正嘅通道程式碼扮攻擊者：降級、中間人、重放、竄改、調亂次序、非規範編碼、超大訊框。只用傳統密碼嗰個係解釋，唔會執行。"],
     where: ["`mcp/src/attacks.rs`, tool `crack_run`", "`mcp/src/attacks.rs`, 도구 `crack_run`", "`mcp/src/attacks.rs`，工具 `crack_run`"],
     sec: ["A test removes a check from the server and confirms the demo then reports NOT DEFENDED, so a pass means something.", "서버에서 검사를 하나 뺀 뒤 데모가 '방어 실패'를 보고하는지 테스트로 확인합니다. 그래서 통과에 의미가 있습니다.", "有個測試會拎走伺服器一項檢查，確認示範會報「未防禦」，所以合格先有意義。"] },
-  store: { x: 780, y: 440, w: 190, h: 58, t: ["~/.postquantumstudy", "~/.postquantumstudy", "~/.postquantumstudy"], s: ["files, mode 0600", "파일, 권한 0600", "檔案，權限 0600"],
+  store: { x: 780, y: 520, w: 190, h: 58, t: ["~/.postquantumstudy", "~/.postquantumstudy", "~/.postquantumstudy"], s: ["files, mode 0600", "파일, 권한 0600", "檔案，權限 0600"],
     what: ["One JSON file per wallet, the server's channel identity, and the installed copy of the program in `bin/`.", "지갑마다 JSON 파일 하나, 서버의 채널 신원, 그리고 `bin/`에 설치된 프로그램 사본이 있습니다.", "每個錢包一個 JSON 檔、伺服器嘅通道身份，同埋 `bin/` 入面安裝咗嘅程式副本。"],
     where: ["`mcp/src/store.rs`", "`mcp/src/store.rs`", "`mcp/src/store.rs`"],
     sec: ["Not encrypted at rest. Anyone who can read these files controls the wallets.", "저장 상태로는 암호화되지 않습니다. 이 파일을 읽을 수 있는 사람은 지갑을 통제합니다.", "靜態冇加密。讀到呢啲檔案嘅人就控制到啲錢包。"] },
@@ -241,9 +241,9 @@ const EDGES = [
   ["browser", "web", "plain", ["/api", "/api", "/api"]],
   ["web", "stdio", "plain", null], ["web", "http", "plain", null], ["web", "pq", "pq", null],
   ["stdio", "mcp", "plain", null], ["http", "mcp", "plain", null], ["pq", "mcp", "pq", null],
-  ["mcp", "wallet", "in", null], ["wallet", "envelope", "in", null], ["envelope", "attacks", "in", null],
-  ["attacks", "pq", "in", ["attacks", "공격", "攻擊"]],
-  ["attacks", "store", "in", ["reads, writes", "읽기, 쓰기", "讀寫"]],
+  ["mcp", "attacks", "in", null], ["mcp", "envelope", "in", null], ["mcp", "wallet", "in", null],
+  ["envelope", "wallet", "in", ["keys", "키", "鑰匙"]],
+  ["wallet", "store", "in", ["reads, writes", "읽기, 쓰기", "讀寫"]],
 ];
 
 // Logic flows. Step: [from, to, label, note, refused?]
@@ -356,6 +356,8 @@ const tr = (triple) => triple[lang];
 const ui = (key, ...args) => args.reduce((s, a, i) => s.replace(`{${i}}`, a), UI[key][lang]);
 
 function detectLang() {
+  const hash = location.hash.slice(1);
+  if (LANGS.includes(hash)) return LANGS.indexOf(hash);
   try {
     const saved = localStorage.getItem("pq-arch.lang");
     if (LANGS.includes(saved)) return LANGS.indexOf(saved);
@@ -382,7 +384,7 @@ function drawArch() {
   svg.append(defs);
   svg.append(el("rect", { class: "zone", x: 14, y: 262, width: 722, height: 110, rx: 14 }));
   svg.append(el("text", { class: "zlabel", x: 26, y: 280 }, ["transports", "전송 방식", "傳輸方式"][lang]));
-  svg.append(el("rect", { class: "zone", x: 14, y: 400, width: 722, height: 124, rx: 14 }));
+  svg.append(el("rect", { class: "zone", x: 14, y: 400, width: 722, height: 196, rx: 14 }));
   svg.append(el("text", { class: "zlabel", x: 26, y: 418 }, ["pqmcp server", "pqmcp 서버", "pqmcp 伺服器"][lang]));
 
   for (const [a, b, style, label] of EDGES) {
@@ -399,7 +401,8 @@ function drawArch() {
       // spread the three fan-outs so lines do not overlap
       if (a === "cli" || a === "web") { x1 += (B.x - A.x) / 12; }
       if (b === "stdio" || b === "http" || b === "pq") { x2 += (A.x - B.x) / 14; }
-      if (b === "mcp") { x2 = B.x + B.w / 2 + (A.x - 280) / 9; }
+      if (b === "mcp") { x2 = x1 = A.x + A.w / 2; }
+      if (a === "mcp") { x1 = x2 = B.x + B.w / 2; }
     }
     svg.append(el("line", { class: `edge ${style}${on ? " on" : ""}`, x1, y1, x2, y2, "marker-end": `url(#${on ? "ahon" : "ah"})` }));
     if (label) {
