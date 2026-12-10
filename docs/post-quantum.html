@@ -109,6 +109,22 @@
   </div>
   <p data-t="p2c"></p>
 
+  <h2 data-t="hs"></h2>
+  <p data-t="ps1"></p>
+  <div class="card">
+    <h3 data-t="sh.title"></h3>
+    <p data-t="sh.help"></p>
+    <div class="tabs" id="sets" role="tablist"></div>
+    <div style="overflow-x:auto"><table id="shapes"></table></div>
+    <div class="ctl"><button class="btn" id="sh-new" data-t="again"></button><span class="mono" id="sh-count" style="color:var(--muted)"></span></div>
+    <div class="formula" id="sh-eq"></div>
+    <p id="sh-bytes"></p>
+  </div>
+  <div class="two">
+    <div class="card"><h3 data-t="sh.int"></h3><p data-t="sh.int.d"></p></div>
+    <div class="card"><h3 data-t="sh.mul"></h3><p data-t="sh.mul.d"></p></div>
+  </div>
+
   <h2 data-t="h3"></h2>
   <p data-t="p3a"></p>
   <div class="card">
@@ -205,6 +221,46 @@ const T = {
     "Finding s from noisy equations is the same as finding the closest point of a high-dimensional lattice. There is no period for Shor's algorithm to find. The best known quantum attacks only speed up the search somewhat, and the parameters are chosen with that in mind. This is not proven hard; it has resisted decades of attempts.",
     "잡음이 섞인 식에서 s를 찾는 일은 고차원 격자에서 가장 가까운 점을 찾는 일과 같습니다. 쇼어 알고리즘이 찾을 주기가 없습니다. 알려진 최선의 양자 공격은 탐색을 어느 정도 빠르게 할 뿐이고, 파라미터는 그것을 감안해 정했습니다. 어렵다는 것이 증명된 것은 아닙니다. 수십 년간의 시도를 버텨 왔을 뿐입니다.",
     "由有雜訊嘅方程搵 s，等於喺高維晶格搵最近嘅點。入面冇週期畀 Shor 演算法搵。已知最好嘅量子攻擊只係將搜尋加快少少，參數亦都預咗呢樣。呢個唔係被證明咗難，只係頂住咗幾十年嘅嘗試。"],
+  "hs": ["The real thing: shapes and number types", "실제 크기: shape과 숫자의 자료형", "真正嘅大細：shape 同數字類型"],
+  "ps1": [
+    "In the standards each entry of A, s, e and b is not a number but a polynomial with 256 coefficients, so every tensor has a last dimension of 256. Every coefficient is a whole number mod q. There are no floats anywhere.",
+    "표준에서 A, s, e, b의 각 원소는 숫자가 아니라 계수 256개짜리 다항식입니다. 그래서 모든 텐서의 마지막 차원이 256입니다. 계수는 전부 mod q의 정수이고 float은 어디에도 없습니다.",
+    "喺標準入面，A、s、e、b 每個元素唔係一個數，而係有 256 個係數嘅多項式，所以每個張量最後一維都係 256。所有係數都係 mod q 嘅整數，完全冇用 float。"],
+  "sh.title": ["Try it: real parameters, real numbers", "해 보기: 실제 파라미터, 실제 숫자", "試下：真參數、真數字"],
+  "sh.help": [
+    "Pick a parameter set. The page draws A, s and e at their real sizes and computes b = A·s + e with polynomial multiplication, here in your browser. Each row shows the first six coefficients.",
+    "파라미터 세트를 고르세요. 이 페이지가 A, s, e를 실제 크기로 뽑고 다항식 곱셈으로 b = A·s + e를 브라우저에서 직접 계산합니다. 각 행은 앞의 계수 여섯 개를 보여 줍니다.",
+    "揀一組參數。呢頁會用真實大細抽 A、s、e，再喺你個瀏覽器用多項式乘法計 b = A·s + e。每行顯示頭六個係數。"],
+  "sh.sym": ["Symbol", "기호", "符號"],
+  "sh.shape": ["Shape", "Shape", "Shape"],
+  "sh.range": ["Values", "값의 범위", "數值範圍"],
+  "sh.type": ["Stored as", "저장 자료형", "儲存類型"],
+  "sh.first": ["First six coefficients of the first polynomial", "첫 다항식의 앞 계수 여섯 개", "第一個多項式頭六個係數"],
+  "sh.uniform": ["uniform 0 … {0}", "균등 0 … {0}", "均勻 0 … {0}"],
+  "sh.small": ["small: −{0} … {0}", "작음: −{0} … {0}", "細：−{0} … {0}"],
+  "sh.count": [
+    "A holds {0} numbers; computing b took {1} multiplications",
+    "A에는 숫자가 {0}개 있고, b 계산에 곱셈 {1}번을 했습니다",
+    "A 有 {0} 個數；計 b 用咗 {1} 次乘法"],
+  "sh.eqhead": ["coefficient 0 of b[0], term by term", "b[0]의 0번 계수를 항별로", "b[0] 第 0 個係數，逐項睇"],
+  "sh.kem": [
+    "Public key = {0} × 256 coefficients × 12 bits = {1} bytes, plus the 32-byte seed of A = **{2} bytes**. A itself is never sent: both sides rebuild it from the seed.",
+    "공개 키 = {0} × 256개 계수 × 12비트 = {1}바이트, 여기에 A의 시드 32바이트 = **{2}바이트**. A 자체는 전송하지 않습니다. 양쪽이 시드에서 다시 만듭니다.",
+    "公鑰 = {0} × 256 個係數 × 12 位元 = {1} 位元組，加埋 A 嘅 32 位元組種子 = **{2} 位元組**。A 本身唔會傳送：兩邊都由種子砌返出嚟。"],
+  "sh.dsa": [
+    "Public key = {0} × 256 coefficients × 10 bits = {1} bytes (the low 13 bits of each coefficient are dropped), plus the 32-byte seed of A = **{2} bytes**.",
+    "공개 키 = {0} × 256개 계수 × 10비트 = {1}바이트(계수마다 하위 13비트는 버립니다), 여기에 A의 시드 32바이트 = **{2}바이트**.",
+    "公鑰 = {0} × 256 個係數 × 10 位元 = {1} 位元組（每個係數低 13 位元會掉走），加埋 A 嘅 32 位元組種子 = **{2} 位元組**。"],
+  "sh.int": ["Why whole numbers, and how big", "왜 정수이고, 얼마나 큰가", "點解用整數，有幾大"],
+  "sh.int.d": [
+    "Both sides must get the same bits, and timing must not depend on secret values, so floats are out. A coefficient needs 12 bits in ML-KEM (q = 3329) and 23 bits in ML-DSA (q = 8380417). The crates store them as `u16` and `u32`. The 32-byte values in the protocol are seeds and the shared secret, not coefficients.",
+    "양쪽이 비트 하나까지 같은 값을 얻어야 하고 연산 시간이 비밀값에 따라 달라지면 안 되므로 float은 쓰지 않습니다. 계수 하나는 ML-KEM(q = 3329)에서 12비트, ML-DSA(q = 8380417)에서 23비트입니다. 크레이트는 각각 `u16`, `u32`로 저장합니다. 프로토콜에 나오는 32바이트 값은 계수가 아니라 시드와 공유 비밀입니다.",
+    "兩邊要計到一模一樣嘅位元，而且運算時間唔可以隨秘密數值改變，所以唔用 float。一個係數喺 ML-KEM（q = 3329）要 12 位元，喺 ML-DSA（q = 8380417）要 23 位元。crate 分別用 `u16` 同 `u32` 儲存。協定入面啲 32 位元組數值係種子同共享秘密，唔係係數。"],
+  "sh.mul": ["The product is not element by element", "곱셈은 원소별 곱이 아닙니다", "乘法唔係逐個元素乘"],
+  "sh.mul.d": [
+    "Entries are multiplied as polynomials and reduced by x^256 + 1: a term that passes x^255 wraps around with its sign flipped. The crates do this with the number-theoretic transform, an integer FFT. This page uses the plain schoolbook method, so its numbers are honest but not byte-compatible with the crates, which also draw A from a seed.",
+    "원소끼리는 다항식으로 곱하고 x^256 + 1로 줄입니다. x^255를 넘는 항은 부호가 바뀌어 앞으로 돌아옵니다. 크레이트는 이를 정수판 FFT인 수론 변환(NTT)으로 합니다. 이 페이지는 교과서식 곱셈을 쓰므로 숫자는 정직하지만 크레이트와 바이트 단위로 같지는 않습니다. 크레이트는 A도 시드에서 뽑습니다.",
+    "元素之間當多項式嚟乘，再用 x^256 + 1 約簡：過咗 x^255 嘅項會轉返去前面，正負號反轉。crate 用數論變換（整數版 FFT）嚟做。呢頁用最基本嘅直式乘法，所以啲數字係真計出嚟，但同 crate 嘅位元組唔會一樣；crate 仲會由種子抽 A。"],
   "h3": ["3. ML-KEM: agreeing on a key (crate `ml-kem`)", "3. ML-KEM: 키 합의 (`ml-kem` 크레이트)", "3. ML-KEM：協商鑰匙（crate `ml-kem`）"],
   "p3a": [
     "The receiver publishes t = A·s + e. The sender hides a message bit by adding q/2 to a noisy value only the receiver can cancel. The receiver subtracts, and what is left is either near 0 or near q/2.",
@@ -303,7 +359,7 @@ const SPLIT = [
 let lang = 0;
 const esc = (s) => s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
 const rich = (s) => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
-const t = (key, ...args) => args.reduce((s, a, i) => s.replace(`{${i}}`, a), T[key][lang]);
+const t = (key, ...args) => args.reduce((s, a, i) => s.split(`{${i}}`).join(a), T[key][lang]);
 const mod = (a, q) => ((a % q) + q) % q;
 const rnd = (n) => Math.floor(Math.random() * n);
 const small = (size) => rnd(2 * size + 1) - size; // uniform in [-size, size]
@@ -342,6 +398,83 @@ function drawLwe() {
   const v = document.getElementById("lwe-verdict");
   v.className = "verdict " + (size === 0 ? "bad" : right ? "warn" : "good");
   v.textContent = size === 0 ? t("lwe.ok") : right ? t("lwe.lucky") : t("lwe.fail");
+}
+
+// ---- real shapes: A (rows, cols, 256), s (cols, 256), e and b (rows, 256)
+const SETS = [
+  { name: "ML-KEM-768", q: 3329, rows: 3, cols: 3, eta: 2, type: "u16", kem: true },
+  { name: "ML-KEM-1024", q: 3329, rows: 4, cols: 4, eta: 2, type: "u16", kem: true },
+  { name: "ML-DSA-65", q: 8380417, rows: 6, cols: 5, eta: 4, type: "u32", kem: false },
+  { name: "ML-DSA-87", q: 8380417, rows: 8, cols: 7, eta: 2, type: "u32", kem: false },
+];
+const DEG = 256;
+let setIndex = 0, shapes = null;
+const poly = (draw) => Array.from({ length: DEG }, draw);
+/** a·b in Z_q[x]/(x^256 + 1): a term past x^255 wraps around with a minus sign. */
+function polyMul(a, b, q) {
+  const c = new Array(DEG).fill(0);
+  for (let i = 0; i < DEG; i++) {
+    if (b[i] === 0) continue;
+    for (let j = 0; j < DEG; j++) {
+      const k = i + j;
+      if (k < DEG) c[k] += a[j] * b[i]; else c[k - DEG] -= a[j] * b[i];
+    }
+  }
+  return c.map((x) => mod(x, q));
+}
+function newShapes() {
+  const p = SETS[setIndex];
+  const A = Array.from({ length: p.rows }, () => Array.from({ length: p.cols }, () => poly(() => rnd(p.q))));
+  const s = Array.from({ length: p.cols }, () => poly(() => small(p.eta)));
+  const e = Array.from({ length: p.rows }, () => poly(() => small(p.eta)));
+  const b = A.map((row, i) => {
+    let sum = new Array(DEG).fill(0);
+    row.forEach((a, j) => { const prod = polyMul(a, s[j], p.q); sum = sum.map((x, n) => x + prod[n]); });
+    return sum.map((x, n) => mod(x + e[i][n], p.q));
+  });
+  shapes = { A, s, e, b };
+}
+function drawShapes() {
+  const p = SETS[setIndex], { A, s, e, b } = shapes;
+  const tabs = document.getElementById("sets");
+  tabs.replaceChildren();
+  SETS.forEach((set, i) => {
+    const btn = document.createElement("button");
+    btn.textContent = set.name;
+    btn.setAttribute("role", "tab");
+    btn.setAttribute("aria-selected", i === setIndex);
+    btn.addEventListener("click", () => { setIndex = i; newShapes(); drawShapes(); });
+    tabs.append(btn);
+  });
+  const six = (v) => v.slice(0, 6).join(", ") + ", …";
+  const rows = [
+    ["A", `(${p.rows}, ${p.cols}, 256)`, t("sh.uniform", String(p.q - 1)), six(A[0][0])],
+    ["s", `(${p.cols}, 256)`, t("sh.small", String(p.eta)), six(s[0])],
+    ["e", `(${p.rows}, 256)`, t("sh.small", String(p.eta)), six(e[0])],
+    ["b = A·s + e", `(${p.rows}, 256)`, t("sh.uniform", String(p.q - 1)), six(b[0])],
+  ];
+  document.getElementById("shapes").innerHTML =
+    `<tr><th>${esc(t("sh.sym"))}</th><th>${esc(t("sh.shape"))}</th><th>${esc(t("sh.range"))}</th><th>${esc(t("sh.type"))}</th><th>${esc(t("sh.first"))}</th></tr>` +
+    rows.map(([sym, shape, range, first]) =>
+      `<tr><td><code>${esc(sym)}</code></td><td class="mono">${esc(shape)}</td><td>${esc(range)}</td><td><code>${p.type}</code></td><td class="mono">${esc(first)}</td></tr>`).join("");
+  document.getElementById("sh-count").textContent =
+    t("sh.count", (p.rows * p.cols * DEG).toLocaleString("en"), (p.rows * p.cols * DEG * DEG).toLocaleString("en"));
+  // Coefficient 0 of b[0]: sum over j of (A[0][j] * s[j])[0], plus e[0][0].
+  // (a*s)[0] = a[0]*s[0] - sum_{i=1..255} a[256-i]*s[i]
+  const parts = A[0].map((a, j) => {
+    let v = a[0] * s[j][0];
+    for (let i = 1; i < DEG; i++) v -= a[DEG - i] * s[j][i];
+    return mod(v, p.q);
+  });
+  const total = mod(parts.reduce((x, y) => x + y, 0) + e[0][0], p.q);
+  const sign = (x) => (x >= 0 ? `+ ${x}` : `− ${-x}`);
+  document.getElementById("sh-eq").innerHTML =
+    `${esc(t("sh.eqhead"))}   (mod ${p.q})\n` +
+    parts.map((v, j) => `  (A[0][${j}] · <b>s[${j}]</b>)[0]  =  ${String(v).padStart(7)}`).join("\n") +
+    `\n  <i>e[0][0]</i>             =  ${String(e[0][0]).padStart(7)}\n` +
+    `  ${parts.join(" + ")} <i>${sign(e[0][0])}</i>  ≡  <u>${total}</u>   ${total === b[0][0] ? "= b[0][0] ✓" : "≠ b[0][0]"}`;
+  const bits = p.kem ? 12 : 10, body = (p.rows * DEG * bits) / 8;
+  document.getElementById("sh-bytes").innerHTML = rich(t(p.kem ? "sh.kem" : "sh.dsa", String(p.rows), String(body), String(body + 32)));
 }
 
 // ---- KEM toy: one bit, q = 3329, 4 dimensions
@@ -388,7 +521,7 @@ function applyLang() {
   document.getElementById("split").innerHTML =
     `<tr><th>${esc(t("th.crate"))}</th><th>${esc(t("th.project"))}</th></tr>` +
     SPLIT.map(([a, b]) => `<tr><td>${esc(a[lang])}</td><td>${esc(b[lang])}</td></tr>`).join("");
-  drawLwe(); drawKem();
+  drawLwe(); drawKem(); drawShapes();
 }
 function detectLang() {
   const hash = location.hash.slice(1);
@@ -409,6 +542,7 @@ for (const b of document.querySelectorAll("[data-lang]")) b.addEventListener("cl
 });
 document.getElementById("noise").addEventListener("input", drawLwe);
 document.getElementById("lwe-new").addEventListener("click", () => { newLwe(); drawLwe(); });
+document.getElementById("sh-new").addEventListener("click", () => { newShapes(); drawShapes(); });
 document.getElementById("knoise").addEventListener("input", drawKem);
 document.getElementById("kem-new").addEventListener("click", () => { newKem(); drawKem(); });
 for (const b of document.querySelectorAll("[data-bit]")) b.addEventListener("click", () => { bit = Number(b.dataset.bit); drawKem(); });
@@ -416,7 +550,7 @@ window.addEventListener("hashchange", () => { const h = location.hash.slice(1); 
 
 const theme = new URLSearchParams(location.search).get("theme");
 if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
-newLwe(); newKem();
+newLwe(); newKem(); newShapes();
 lang = detectLang();
 applyLang();
 </script>
