@@ -29,9 +29,10 @@ struct Cli {
     /// Restrict the server to these tools (repeatable). Default: all tools
     #[arg(long = "allow-tool", global = true)]
     allow_tools: Vec<String>,
-    /// Also answer HTTP requests addressed to this host name or IP
-    /// (repeatable). Loopback names are always accepted. Use with an
-    /// --http-addr that is not loopback, for testing from another machine
+    /// Also answer HTTP requests whose Host header is this name or IP
+    /// (repeatable; loopback names are always accepted). This protects
+    /// browsers against DNS rebinding. It is NOT access control: a client
+    /// sends whatever Host header it likes. Use --token for that
     #[arg(long = "allow-host", global = true)]
     allow_hosts: Vec<String>,
     /// For a listener started by another program: stop when stdin closes,
@@ -83,7 +84,8 @@ struct InstallArgs {
 
 #[derive(Args)]
 struct HttpArgs {
-    /// HTTP listen address. Keep it on loopback: HTTP is not encrypted
+    /// HTTP listen address. Keep it on loopback: HTTP is not encrypted, and
+    /// without --token anyone who can reach the address can use the wallets
     #[arg(long = "http-addr", default_value = "127.0.0.1:8787")]
     http_addr: String,
     /// Require `Authorization: Bearer <token>` on /mcp
@@ -146,17 +148,23 @@ pub async fn run() -> anyhow::Result<()> {
         .init();
 
     let cli = Cli::parse();
-    let explicit_data_dir = cli.data_dir.clone();
+    let data_dir_given = cli.data_dir.is_some();
     let dir = Store::resolve_dir(cli.data_dir).map_err(anyhow::Error::msg)?;
     // Commands that set the program up instead of serving.
-    let setup = |args: InstallArgs| install::Options {
-        name: args.name,
-        scope: args.scope,
-        print: args.print,
-        explicit_data_dir: explicit_data_dir
-            .as_ref()
-            .map(|d| std::path::absolute(d).unwrap_or_else(|_| d.clone())),
-        data_dir: std::path::absolute(&dir).unwrap_or_else(|_| dir.clone()),
+    let setup = |args: InstallArgs| {
+        let absolute = |d: &PathBuf| std::path::absolute(d).unwrap_or_else(|_| d.clone());
+        let data_dir = absolute(&dir);
+        install::Options {
+            name: args.name,
+            scope: args.scope,
+            print: args.print,
+            registered_data_dir: install::registered_data_dir(
+                data_dir_given,
+                &data_dir,
+                Store::default_dir().as_ref().map(absolute).as_deref(),
+            ),
+            data_dir,
+        }
     };
     match cli.command {
         Some(Command::Install(args)) => return install::install(&setup(args)),
@@ -201,10 +209,9 @@ pub async fn run() -> anyhow::Result<()> {
         }
         Command::Http(http) => {
             let listener = TcpListener::bind(&http.http_addr).await?;
-            eprintln!(
-                "pq-mcp http listening on http://{}/mcp",
-                listener.local_addr()?
-            );
+            let addr = listener.local_addr()?;
+            app.http_exposed = !addr.ip().is_loopback();
+            eprintln!("pq-mcp http listening on http://{addr}/mcp");
             transports::serve_http(listener, Arc::new(app), http.token, ct).await
         }
         Command::Pq(pq) => {
@@ -221,9 +228,11 @@ pub async fn run() -> anyhow::Result<()> {
         Command::Serve { http, pq } => {
             let options = pq_options(&store, &pq)?;
             app.server_fingerprint = Some(options.identity.public().fingerprint_hex());
-            let app = Arc::new(app);
             let http_listener = TcpListener::bind(&http.http_addr).await?;
             let pq_listener = TcpListener::bind(&pq.pq_addr).await?;
+            // Set before the state is shared: pq_info reports it.
+            app.http_exposed = !http_listener.local_addr()?.ip().is_loopback();
+            let app = Arc::new(app);
             eprintln!(
                 "pq-mcp http listening on http://{}/mcp",
                 http_listener.local_addr()?

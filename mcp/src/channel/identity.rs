@@ -7,7 +7,7 @@ use ml_dsa::{
     EncodedVerifyingKey, MlDsa65, Signature, SigningKey, VerifyingKey,
 };
 use sha3::{Digest, Sha3_256};
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 use super::{random, ChannelError, Cursor};
 
@@ -29,7 +29,7 @@ pub struct Identity {
 
 impl Identity {
     pub fn generate() -> Result<Self, ChannelError> {
-        Ok(Self::from_seed(&random::<SEED_LEN>()?))
+        Ok(Self::from_seed(&Zeroizing::new(random::<SEED_LEN>()?)))
     }
 
     pub fn from_seed(seed: &[u8; SEED_LEN]) -> Self {
@@ -50,10 +50,11 @@ impl Identity {
         ed_seed.copy_from_slice(&seed[..32]);
         let mut pq_seed = ml_dsa::Seed::default();
         pq_seed.copy_from_slice(&seed[32..]);
-        (
-            ed25519_dalek::SigningKey::from_bytes(&ed_seed),
-            SigningKey::<MlDsa65>::from_seed(&pq_seed),
-        )
+        let pq = SigningKey::<MlDsa65>::from_seed(&pq_seed);
+        // The ML-DSA half of the seed is a plain array: wipe this copy. The
+        // expanded keys wipe themselves when dropped.
+        pq_seed.as_mut_slice().zeroize();
+        (ed25519_dalek::SigningKey::from_bytes(&ed_seed), pq)
     }
 
     /// The secret seed, for persisting the identity.

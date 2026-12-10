@@ -9,7 +9,7 @@ use ml_kem::{
     KeyExport, B32,
 };
 use sha3::{Digest, Sha3_256};
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 use super::{
     identity::{HybridPublicKey, Identity, HYBRID_PK_LEN, HYBRID_SIG_LEN},
@@ -220,9 +220,10 @@ impl ClientHandshake {
     pub fn start() -> Result<Self, ChannelError> {
         let x25519 = x25519_dalek::StaticSecret::from(random::<32>()?);
         let seed = Zeroizing::new(random::<64>()?);
-        let mlkem = DecapsulationKey::from_seed(
-            Array::try_from(&seed[..]).map_err(|_| ChannelError::Random)?,
-        );
+        // The array handed to ML-KEM is a second copy of the seed; wipe it too.
+        let mut seed_array = Array::try_from(&seed[..]).map_err(|_| ChannelError::Random)?;
+        let mlkem = DecapsulationKey::from_seed(seed_array);
+        seed_array.as_mut_slice().zeroize();
         let hello = ClientHello {
             version: VERSION,
             suites: vec![SUITE_X25519_MLKEM768],
@@ -280,8 +281,10 @@ impl ClientHandshake {
         let ss_x = x25519_shared(&self.x25519, &sh.x25519_pk)?;
         let ct = Ciphertext::try_from(&sh.mlkem_ct[..])
             .map_err(|_| ChannelError::Malformed("ML-KEM ciphertext"))?;
-        let ss_pq = self.mlkem.decapsulate(&ct);
+        // Nothing may return between creating a shared secret and wiping it.
+        let mut ss_pq = self.mlkem.decapsulate(&ct);
         let keys = derive_keys(&ss_pq, ss_x.as_bytes(), &self.hello.nonce, &sh.nonce, th);
+        ss_pq.as_mut_slice().zeroize();
         Ok((keys, server_pk))
     }
 }
@@ -308,24 +311,30 @@ pub fn server_respond(
     let ek = EncapsulationKey::new(&ek_bytes)
         .map_err(|_| ChannelError::InvalidKey("ML-KEM-768 key encoding"))?;
 
+    // All randomness is drawn first: once the ML-KEM secrets exist, nothing
+    // below can return early, so they are always wiped.
+    let nonce = random()?;
     let x25519 = x25519_dalek::StaticSecret::from(random::<32>()?);
     let ss_x = x25519_shared(&x25519, &ch.x25519_pk)?;
-    let m = Zeroizing::new(random::<32>()?);
-    let m = B32::try_from(&m[..]).map_err(|_| ChannelError::Random)?;
-    let (ct, ss_pq) = ek.encapsulate_deterministic(&m);
+    let m_bytes = Zeroizing::new(random::<32>()?);
+    let mut m = B32::try_from(&m_bytes[..]).map_err(|_| ChannelError::Random)?;
+    let (ct, mut ss_pq) = ek.encapsulate_deterministic(&m);
+    // `m` determines the shared secret: it is as secret as `ss_pq`.
+    m.as_mut_slice().zeroize();
 
     let mut sh = ServerHello {
         version: VERSION,
         suite: SUITE_X25519_MLKEM768,
         x25519_pk: x25519_dalek::PublicKey::from(&x25519).to_bytes(),
         mlkem_ct: ct.to_vec(),
-        nonce: random()?,
+        nonce,
         server_pk: identity.public().encode(),
         sig: Vec::new(),
     };
     let th = transcript_hash(client_hello, &sh.encode_unsigned());
     sh.sig = identity.sign(SERVER_SIG_LABEL, &th);
     let keys = derive_keys(&ss_pq, ss_x.as_bytes(), &ch.nonce, &sh.nonce, th);
+    ss_pq.as_mut_slice().zeroize();
     Ok((sh.encode(), keys))
 }
 

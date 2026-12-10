@@ -29,11 +29,17 @@ pub enum TransportKind {
 }
 
 impl TransportKind {
-    fn describe(self) -> (&'static str, &'static str) {
+    /// Name and protection of the session. `http_exposed`: the HTTP listener
+    /// is bound to an address other machines can reach.
+    fn describe(self, http_exposed: bool) -> (&'static str, &'static str) {
         match self {
             TransportKind::Stdio => (
                 "stdio",
                 "none: plaintext over a local pipe (assumption A3)",
+            ),
+            TransportKind::Http if http_exposed => (
+                "streamable-http",
+                "none: plaintext HTTP, reachable from other machines, no authentication unless --token",
             ),
             TransportKind::Http => (
                 "streamable-http",
@@ -65,8 +71,13 @@ pub struct App {
     /// A9: when set, only these tools are listed and callable.
     pub allowed_tools: Option<Vec<String>>,
     /// Extra `Host` names or addresses the HTTP transport answers to, besides
-    /// loopback. Needed when it listens on 0.0.0.0 for remote testing.
+    /// loopback. Needed when it listens on 0.0.0.0 for remote testing. A
+    /// guard for browsers (DNS rebinding), not access control: a client
+    /// chooses its own `Host` header.
     pub allowed_hosts: Vec<String>,
+    /// True when the HTTP listener is bound to an address that is not
+    /// loopback, so `pq_info` does not claim "loopback only".
+    pub http_exposed: bool,
     /// Fingerprint of the server's channel identity, if it has one.
     pub server_fingerprint: Option<String>,
     subscribers: Mutex<Vec<Subscriber>>,
@@ -81,6 +92,7 @@ impl App {
             page_size: 50,
             allowed_tools: None,
             allowed_hosts: Vec::new(),
+            http_exposed: false,
             server_fingerprint: None,
             subscribers: Mutex::new(Vec::new()),
             peers: Mutex::new(Vec::new()),
@@ -98,8 +110,45 @@ impl App {
             .is_none_or(|list| list.iter().any(|t| t == name))
     }
 
+    /// Forget every peer and `resources/subscribe` entry whose connection is
+    /// closed. A client that opens one session per request (the web backend)
+    /// would otherwise make both lists grow for as long as the server runs.
+    /// One lock at a time, so the order of the two does not matter here.
+    fn prune_closed(&self) {
+        if let Ok(mut subs) = self.subscribers.lock() {
+            subs.retain(|s| match s {
+                Subscriber::Legacy { peer, .. } => !peer.is_transport_closed(),
+                // Removed by `listen` when its stream ends.
+                Subscriber::Sink { .. } => true,
+            });
+        }
+        if let Ok(mut peers) = self.peers.lock() {
+            peers.retain(|(_, p)| !p.is_transport_closed());
+        }
+    }
+
+    /// How many peers and subscriptions are remembered.
+    #[cfg(test)]
+    pub(crate) fn session_counts(&self) -> (usize, usize) {
+        (
+            self.peers.lock().map(|p| p.len()).unwrap_or(0),
+            self.subscribers.lock().map(|s| s.len()).unwrap_or(0),
+        )
+    }
+
+    /// Forget everything registered by one session.
+    fn forget_session(&self, session: u64) {
+        if let Ok(mut subs) = self.subscribers.lock() {
+            subs.retain(|s| !matches!(s, Subscriber::Legacy { session: n, .. } if *n == session));
+        }
+        if let Ok(mut peers) = self.peers.lock() {
+            peers.retain(|(n, _)| *n != session);
+        }
+    }
+
     /// Tell subscribers that the wallet set (and `uri`, if given) changed.
     async fn wallets_changed(&self, uri: Option<String>) {
+        self.prune_closed();
         let uris: Vec<String> = std::iter::once(WALLETS_URI.to_string())
             .chain(uri)
             .collect();
@@ -108,8 +157,7 @@ impl App {
             Sink(SubscriptionSink),
         }
         let mut targets = Vec::new();
-        if let (Ok(subs), Ok(mut peers)) = (self.subscribers.lock(), self.peers.lock()) {
-            peers.retain(|(_, p)| !p.is_transport_closed());
+        if let (Ok(subs), Ok(peers)) = (self.subscribers.lock(), self.peers.lock()) {
             targets.extend(peers.iter().map(|(_, p)| Target::Peer(p.clone(), None)));
             for sub in subs.iter() {
                 match sub {
@@ -149,6 +197,15 @@ pub struct PqServer {
     session: u64,
     transport: TransportKind,
     level: Mutex<LoggingLevel>,
+}
+
+/// The session is over when its handler is dropped: take its entries out of
+/// the shared lists. `App::prune_closed` covers a handler that outlives its
+/// connection.
+impl Drop for PqServer {
+    fn drop(&mut self) {
+        self.app.forget_session(self.session);
+    }
 }
 
 impl PqServer {
@@ -229,6 +286,17 @@ fn read_only() -> ToolAnnotations {
     ToolAnnotations::new()
         .read_only(true)
         .idempotent(true)
+        .open_world(false)
+}
+
+/// A tool that changes nothing on disk but works with a private key, or
+/// returns a secret. NOT read-only: an MCP host may run read-only tools
+/// without asking, and signing, decrypting or exporting a mnemonic must not
+/// happen that way.
+fn uses_secret() -> ToolAnnotations {
+    ToolAnnotations::new()
+        .read_only(false)
+        .destructive(false)
         .open_world(false)
 }
 
@@ -323,7 +391,7 @@ pub fn all_tools() -> Vec<Tool> {
                 json!({ "wallet": wallet_ref, "confirm": { "type": "boolean", "description": "Must be true" } }),
                 &["wallet", "confirm"],
             ),
-            read_only(),
+            uses_secret(),
         ),
         tool(
             "wallet_delete",
@@ -337,7 +405,7 @@ pub fn all_tools() -> Vec<Tool> {
             "Sign a message",
             "Sign a UTF-8 message with a wallet's ML-DSA-87 key (FIPS 204, deterministic, empty context). Returns a 4627-byte signature in hex.",
             sign_schema(),
-            read_only(),
+            uses_secret(),
         ),
         tool(
             "verify_message",
@@ -351,7 +419,7 @@ pub fn all_tools() -> Vec<Tool> {
             "Sign a message (alias)",
             "Alias of sign_message.",
             sign_schema(),
-            read_only(),
+            uses_secret(),
         ),
         tool(
             "pq_verify",
@@ -382,7 +450,7 @@ pub fn all_tools() -> Vec<Tool> {
                 json!({ "wallet": wallet_ref, "context": { "type": "string" }, "envelope": hex("Envelope") }),
                 &["wallet", "context", "envelope"],
             ),
-            read_only(),
+            uses_secret(),
         ),
         tool(
             "crack_run",
@@ -444,7 +512,7 @@ fn check_known(args: &Args, tool: &Tool) -> Result<(), String> {
 
 impl PqServer {
     fn pq_info(&self) -> Value {
-        let (transport, protection) = self.transport.describe();
+        let (transport, protection) = self.transport.describe(self.app.http_exposed);
         json!({
             "server": { "name": "pq-mcp", "version": env!("CARGO_PKG_VERSION") },
             "mcp_protocol_versions": ProtocolVersion::KNOWN_VERSIONS.iter().map(|v| v.to_string()).collect::<Vec<_>>(),
@@ -877,6 +945,7 @@ impl ServerHandler for PqServer {
     }
 
     async fn on_initialized(&self, context: rmcp::service::NotificationContext<RoleServer>) {
+        self.app.prune_closed();
         if let Ok(mut peers) = self.app.peers.lock() {
             peers.push((self.session, context.peer.clone()));
         }
@@ -994,6 +1063,7 @@ impl ServerHandler for PqServer {
                 Some(json!({ "uri": request.uri })),
             ));
         }
+        self.app.prune_closed();
         if let Ok(mut subs) = self.app.subscribers.lock() {
             let session = self.session;
             subs.retain(|s| !matches!(s, Subscriber::Legacy { session: n, uri, .. } if *n == session && *uri == request.uri));
@@ -1162,5 +1232,504 @@ impl ServerHandler for PqServer {
             *level = request.level;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rmcp::ServiceExt;
+    use std::time::Duration;
+    use tokio::io::{
+        AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, Lines, ReadHalf, WriteHalf,
+    };
+
+    const WAIT: Duration = Duration::from_secs(30);
+
+    fn new_app() -> (tempfile::TempDir, Arc<App>) {
+        let dir = tempfile::tempdir().unwrap();
+        let app = Arc::new(App::new(Store::open(dir.path()).unwrap()));
+        (dir, app)
+    }
+
+    /// One MCP session with the handler, in this process: JSON-RPC lines
+    /// over an in-memory pipe, the way the stdio transport carries them.
+    struct Client {
+        write: WriteHalf<DuplexStream>,
+        lines: Lines<BufReader<ReadHalf<DuplexStream>>>,
+        next_id: u64,
+        server: tokio::task::JoinHandle<()>,
+    }
+
+    impl Client {
+        async fn connect(app: &Arc<App>) -> Self {
+            let (ours, theirs) = tokio::io::duplex(1 << 20);
+            let handler = PqServer::new(app.clone(), TransportKind::Stdio);
+            let server = tokio::spawn(async move {
+                if let Ok(service) = handler.serve(theirs).await {
+                    let _ = service.waiting().await;
+                }
+            });
+            let (read, write) = tokio::io::split(ours);
+            let mut client = Client {
+                write,
+                lines: BufReader::new(read).lines(),
+                next_id: 0,
+                server,
+            };
+            let hello = client
+                .request(
+                    "initialize",
+                    json!({ "protocolVersion": "2025-06-18", "capabilities": {},
+                            "clientInfo": { "name": "unit-test", "version": "0" } }),
+                )
+                .await;
+            assert!(hello["result"]["serverInfo"].is_object(), "{hello}");
+            client
+                .send(json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }))
+                .await;
+            // Requests are answered in order of arrival or not, but a ping
+            // answered after the notification was read is enough of a pause
+            // for `on_initialized` to have started.
+            client.request("ping", json!({})).await;
+            client
+        }
+
+        async fn send(&mut self, message: Value) {
+            let line = format!("{message}\n");
+            self.write.write_all(line.as_bytes()).await.unwrap();
+        }
+
+        /// Send a request and return the message that answers it.
+        async fn request(&mut self, method: &str, params: Value) -> Value {
+            self.next_id += 1;
+            let id = self.next_id;
+            self.send(json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }))
+                .await;
+            loop {
+                let line = tokio::time::timeout(WAIT, self.lines.next_line())
+                    .await
+                    .expect("an answer in time")
+                    .unwrap()
+                    .expect("the server closed the session");
+                let value: Value = serde_json::from_str(&line).unwrap();
+                if value["id"] == id {
+                    return value;
+                }
+            }
+        }
+
+        /// Call a tool: its structured result, or the error text.
+        async fn call(&mut self, name: &str, args: Value) -> Result<Value, String> {
+            let answer = self
+                .request("tools/call", json!({ "name": name, "arguments": args }))
+                .await;
+            if !answer["error"].is_null() {
+                return Err(answer["error"]["message"].to_string());
+            }
+            let result = &answer["result"];
+            if result["isError"] == true {
+                return Err(result["content"][0]["text"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string());
+            }
+            Ok(result["structuredContent"].clone())
+        }
+
+        /// Close the connection and wait until the server side is gone.
+        async fn close(self) {
+            drop(self.write);
+            drop(self.lines);
+            tokio::time::timeout(WAIT, self.server)
+                .await
+                .expect("the session ends when the client leaves")
+                .unwrap();
+        }
+    }
+
+    /// Poll until `done` holds; the bookkeeping under test runs on other tasks.
+    async fn eventually(what: &str, mut done: impl FnMut() -> bool) {
+        let deadline = tokio::time::Instant::now() + WAIT;
+        while !done() {
+            assert!(tokio::time::Instant::now() < deadline, "timed out: {what}");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
+    fn counts(app: &App) -> (usize, usize) {
+        app.session_counts()
+    }
+
+    // ------------------------------------------------------ annotations --
+
+    /// `readOnlyHint` of every tool. A host may run read-only tools without
+    /// asking the user, so a tool that signs, decrypts or reveals a secret
+    /// must say false. A new tool has to be added here before this passes:
+    /// it cannot be labelled by accident.
+    #[test]
+    fn read_only_hint_of_every_tool() {
+        let expected = [
+            ("pq_info", true),
+            ("chain_note", true),
+            ("wallet_create", false),
+            ("wallet_import", false),
+            ("wallet_list", true),
+            ("wallet_get", true),
+            ("wallet_export_mnemonic", false),
+            ("wallet_delete", false),
+            ("sign_message", false),
+            ("verify_message", true),
+            ("pq_sign", false),
+            ("pq_verify", true),
+            ("envelope_seal", true),
+            ("envelope_open", false),
+            ("crack_run", true),
+        ];
+        let tools = all_tools();
+        let listed: Vec<&str> = tools.iter().map(|t| t.name.as_ref()).collect();
+        let named: Vec<&str> = expected.iter().map(|(name, _)| *name).collect();
+        assert_eq!(listed, named, "every tool, in listing order");
+        for (tool, (name, read_only)) in tools.iter().zip(expected) {
+            let a = tool.annotations.as_ref().expect("annotations");
+            assert_eq!(a.read_only_hint, Some(read_only), "{name}");
+            assert_eq!(a.open_world_hint, Some(false), "{name}");
+            if !read_only {
+                // Stated, not left to the default (which is "destructive").
+                assert_eq!(a.destructive_hint, Some(name == "wallet_delete"), "{name}");
+                assert_ne!(a.idempotent_hint, Some(true), "{name}");
+            }
+            // What a client sees on the wire.
+            let wire = serde_json::to_value(tool).unwrap();
+            assert_eq!(wire["annotations"]["readOnlyHint"], read_only, "{name}");
+        }
+    }
+
+    // ---------------------------------------------------------- pq_info --
+
+    #[test]
+    fn pq_info_does_not_claim_loopback_for_an_exposed_listener() {
+        let dir = tempfile::tempdir().unwrap();
+        let protection = |exposed: bool, transport: TransportKind| {
+            let mut app = App::new(Store::open(dir.path()).unwrap());
+            app.http_exposed = exposed;
+            let info = PqServer::new(Arc::new(app), transport).pq_info();
+            info["session"]["protection"].as_str().unwrap().to_string()
+        };
+        let local = protection(false, TransportKind::Http);
+        assert!(local.contains("loopback only"), "{local}");
+        let exposed = protection(true, TransportKind::Http);
+        assert!(!exposed.contains("loopback"), "{exposed}");
+        assert!(
+            exposed.contains("reachable from other machines")
+                && exposed.contains("no authentication unless --token"),
+            "{exposed}"
+        );
+        assert!(exposed.starts_with("none: plaintext HTTP"), "{exposed}");
+        // The flag is about the HTTP listener only.
+        for transport in [TransportKind::Stdio, TransportKind::PqChannel] {
+            assert_eq!(protection(true, transport), protection(false, transport));
+        }
+    }
+
+    // ------------------------------------------------- session lists --
+
+    /// One session per request, many times: nothing may pile up.
+    #[tokio::test]
+    async fn closed_sessions_leave_no_peer_or_subscription_behind() {
+        let (_dir, app) = new_app();
+        for _ in 0..20 {
+            let mut c = Client::connect(&app).await;
+            let ok = c
+                .request("resources/subscribe", json!({ "uri": WALLETS_URI }))
+                .await;
+            assert!(ok["error"].is_null(), "{ok}");
+            eventually("the session is registered", || counts(&app) == (1, 1)).await;
+            c.close().await;
+            eventually("the session is forgotten", || counts(&app) == (0, 0)).await;
+        }
+        // Still working, and the lists hold exactly the live session.
+        let mut c = Client::connect(&app).await;
+        c.call("wallet_create", json!({ "label": "a" }))
+            .await
+            .unwrap();
+        eventually("one live session", || counts(&app) == (1, 0)).await;
+        c.close().await;
+    }
+
+    /// The guarantee that does not depend on the handler being dropped:
+    /// entries whose connection is closed go when a peer registers, when a
+    /// subscription is made and when a notification is sent.
+    #[tokio::test]
+    async fn entries_of_closed_connections_are_pruned() {
+        let (_dir, app) = new_app();
+        let first = Client::connect(&app).await;
+        eventually("registered", || counts(&app).0 == 1).await;
+        let stale = app.peers.lock().unwrap()[0].1.clone();
+        first.close().await;
+        eventually("the connection is closed", || stale.is_transport_closed()).await;
+        // Put the dead session back, as if its handler were still around.
+        let plant = |app: &App| {
+            app.peers.lock().unwrap().push((9001, stale.clone()));
+            app.subscribers.lock().unwrap().push(Subscriber::Legacy {
+                session: 9001,
+                uri: WALLETS_URI.into(),
+                peer: stale.clone(),
+            });
+        };
+
+        // 1. A new peer registers.
+        plant(&app);
+        assert_eq!(counts(&app), (1, 1));
+        let mut live = Client::connect(&app).await;
+        eventually("pruned on register", || counts(&app) == (1, 0)).await;
+        assert!(!app.peers.lock().unwrap()[0].1.is_transport_closed());
+
+        // 2. A notification is sent (a wallet is created).
+        plant(&app);
+        live.call("wallet_create", json!({})).await.unwrap();
+        assert_eq!(counts(&app), (1, 0));
+
+        // 3. A subscription is made.
+        plant(&app);
+        live.request("resources/subscribe", json!({ "uri": WALLETS_URI }))
+            .await;
+        assert_eq!(counts(&app), (1, 1));
+        // The same subscription again replaces itself.
+        live.request("resources/subscribe", json!({ "uri": WALLETS_URI }))
+            .await;
+        assert_eq!(counts(&app), (1, 1));
+        live.close().await;
+        eventually("all gone", || counts(&app) == (0, 0)).await;
+    }
+
+    // ------------------------------------------------------ tool level --
+
+    #[tokio::test]
+    async fn wallet_create_from_walks_the_indexes_of_one_mnemonic() {
+        let (_dir, app) = new_app();
+        let mut c = Client::connect(&app).await;
+        let first = c
+            .call("wallet_create", json!({ "label": "a" }))
+            .await
+            .unwrap();
+        assert_eq!(first["index"], 0);
+        assert!(first.get("mnemonic").is_none());
+
+        let second = c
+            .call("wallet_create", json!({ "from": "a" }))
+            .await
+            .unwrap();
+        let third = c
+            .call("wallet_create", json!({ "from": first["address"] }))
+            .await
+            .unwrap();
+        assert_eq!((&second["index"], &third["index"]), (&json!(1), &json!(2)));
+        for w in [&second, &third] {
+            assert_eq!(w["family"], first["family"]);
+            assert_ne!(w["address"], first["address"]);
+        }
+        assert_ne!(second["address"], third["address"]);
+        // A wallet from another mnemonic is another family.
+        let other = c.call("wallet_create", json!({})).await.unwrap();
+        assert_ne!(other["family"], first["family"]);
+
+        // An index that is taken is an error, by number and as the default
+        // would never pick it.
+        for taken in [0, 1, 2] {
+            let refused = c
+                .call("wallet_create", json!({ "from": "a", "index": taken }))
+                .await
+                .unwrap_err();
+            assert!(refused.contains("already exists"), "{refused}");
+        }
+        // A free one further on works, and the next default fills the gap.
+        let sixth = c
+            .call("wallet_create", json!({ "from": "a", "index": 5 }))
+            .await
+            .unwrap();
+        assert_eq!(sixth["index"], 5);
+        let fourth = c
+            .call("wallet_create", json!({ "from": "a" }))
+            .await
+            .unwrap();
+        assert_eq!(fourth["index"], 3);
+
+        // `index` without `from` has nothing to index.
+        let refused = c
+            .call("wallet_create", json!({ "index": 1 }))
+            .await
+            .unwrap_err();
+        assert!(refused.contains("needs \"from\""), "{refused}");
+        let refused = c
+            .call("wallet_create", json!({ "from": "nobody" }))
+            .await
+            .unwrap_err();
+        assert!(refused.contains("no wallet"), "{refused}");
+        assert_eq!(app.store.list_wallets().unwrap().len(), 6);
+        c.close().await;
+    }
+
+    #[tokio::test]
+    async fn index_must_be_a_whole_number_that_fits() {
+        let (_dir, app) = new_app();
+        let mut c = Client::connect(&app).await;
+        c.call("wallet_create", json!({ "label": "a" }))
+            .await
+            .unwrap();
+        let mnemonic = c
+            .call(
+                "wallet_export_mnemonic",
+                json!({ "wallet": "a", "confirm": true }),
+            )
+            .await
+            .unwrap()["mnemonic"]
+            .clone();
+        for bad in [
+            json!("1"),
+            json!(-1),
+            json!(1.5),
+            json!(4294967296u64),
+            json!(true),
+            json!([1]),
+        ] {
+            for (tool, args) in [
+                ("wallet_create", json!({ "from": "a", "index": bad })),
+                ("wallet_create", json!({ "index": bad })),
+                (
+                    "wallet_import",
+                    json!({ "mnemonic": mnemonic, "index": bad }),
+                ),
+            ] {
+                let refused = c.call(tool, args).await.unwrap_err();
+                assert!(refused.contains("whole number"), "{tool} {bad}: {refused}");
+            }
+        }
+        // Nothing was created by any of them.
+        assert_eq!(app.store.list_wallets().unwrap().len(), 1);
+        // The largest index is accepted.
+        let last = c
+            .call("wallet_create", json!({ "from": "a", "index": u32::MAX }))
+            .await
+            .unwrap();
+        assert_eq!(last["index"], u32::MAX);
+        c.close().await;
+    }
+
+    #[tokio::test]
+    async fn export_delete_import_gives_the_same_wallets() {
+        let (_dir, app) = new_app();
+        let mut c = Client::connect(&app).await;
+        let first = c
+            .call("wallet_create", json!({ "label": "a" }))
+            .await
+            .unwrap();
+        let second = c
+            .call("wallet_create", json!({ "from": "a" }))
+            .await
+            .unwrap();
+
+        // Export needs confirm=true, the boolean.
+        for no in [
+            json!({ "wallet": "a" }),
+            json!({ "wallet": "a", "confirm": false }),
+            json!({ "wallet": "a", "confirm": "true" }),
+        ] {
+            let refused = c.call("wallet_export_mnemonic", no).await.unwrap_err();
+            assert!(refused.contains("confirm=true"), "{refused}");
+        }
+        let exported = c
+            .call(
+                "wallet_export_mnemonic",
+                json!({ "wallet": "a", "confirm": true }),
+            )
+            .await
+            .unwrap();
+        let mnemonic = exported["mnemonic"].as_str().unwrap().to_string();
+        assert_eq!(mnemonic.split(' ').count(), 24);
+        assert_eq!(exported["index"], 0);
+
+        // While they exist, importing either again is refused.
+        for index in [0, 1] {
+            let refused = c
+                .call(
+                    "wallet_import",
+                    json!({ "mnemonic": mnemonic, "index": index }),
+                )
+                .await
+                .unwrap_err();
+            assert!(refused.contains("already exists"), "{refused}");
+            assert!(
+                !refused.contains(&mnemonic[..20]),
+                "the error echoes the phrase"
+            );
+        }
+
+        for wallet in [&first, &second] {
+            let gone = c
+                .call("wallet_delete", json!({ "wallet": wallet["address"] }))
+                .await
+                .unwrap();
+            assert_eq!(gone["deleted"], true);
+        }
+        assert!(c
+            .call("wallet_get", json!({ "wallet": "a" }))
+            .await
+            .is_err());
+
+        // Index 0 is the default; index 1 reproduces what `from` gave.
+        let back = c
+            .call(
+                "wallet_import",
+                json!({ "mnemonic": mnemonic, "label": "back" }),
+            )
+            .await
+            .unwrap();
+        assert_eq!(back["address"], first["address"]);
+        assert_eq!(back["public_key"], first["public_key"]);
+        assert_eq!(back["encryption_key"], first["encryption_key"]);
+        assert_eq!(back["index"], 0);
+        let back1 = c
+            .call("wallet_import", json!({ "mnemonic": mnemonic, "index": 1 }))
+            .await
+            .unwrap();
+        assert_eq!(back1["address"], second["address"]);
+        assert_eq!(back1["public_key"], second["public_key"]);
+        assert_eq!(back1["index"], 1);
+        assert_eq!(back1["family"], first["family"]);
+        assert!(back.get("mnemonic").is_none() && back1.get("mnemonic").is_none());
+        c.close().await;
+
+        // The same on a server that never saw the wallet.
+        let (_dir2, elsewhere) = new_app();
+        let mut c = Client::connect(&elsewhere).await;
+        let moved = c
+            .call("wallet_import", json!({ "mnemonic": mnemonic, "index": 1 }))
+            .await
+            .unwrap();
+        assert_eq!(moved["address"], second["address"]);
+        c.close().await;
+    }
+
+    #[tokio::test]
+    async fn only_24_word_mnemonics_are_imported() {
+        let (_dir, app) = new_app();
+        let mut c = Client::connect(&app).await;
+        // A valid BIP-39 phrase of 12 words.
+        let twelve = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+        let refused = c
+            .call("wallet_import", json!({ "mnemonic": twelve }))
+            .await
+            .unwrap_err();
+        assert!(refused.contains("needs 24"), "{refused}");
+        for bad in [json!("not a mnemonic"), json!(""), json!(12)] {
+            assert!(c
+                .call("wallet_import", json!({ "mnemonic": bad }))
+                .await
+                .is_err());
+        }
+        assert!(c.call("wallet_import", json!({})).await.is_err());
+        assert!(app.store.list_wallets().unwrap().is_empty());
+        c.close().await;
     }
 }

@@ -132,9 +132,14 @@ impl Store {
         if let Some(dir) = std::env::var_os(ENV_HOME).filter(|v| !v.is_empty()) {
             return Ok(PathBuf::from(dir));
         }
+        Self::default_dir().ok_or_else(|| "HOME is not set; pass --data-dir".to_string())
+    }
+
+    /// `~/.postquantumstudy`: where the data lives when nothing says otherwise.
+    pub fn default_dir() -> Option<PathBuf> {
         std::env::var_os("HOME")
+            .filter(|v| !v.is_empty())
             .map(|home| PathBuf::from(home).join(DEFAULT_DIR))
-            .ok_or_else(|| "HOME is not set; pass --data-dir".to_string())
     }
 
     pub fn open(dir: impl Into<PathBuf>) -> Result<Self, String> {
@@ -163,7 +168,8 @@ impl Store {
         }
         let label = match label.map(str::trim).filter(|l| !l.is_empty()) {
             Some(l) => {
-                if l.len() > 64 || l.starts_with("0x") || l.chars().any(char::is_control) {
+                if l.chars().count() > 64 || l.starts_with("0x") || l.chars().any(char::is_control)
+                {
                     return Err(
                         "label must be 1-64 printable characters and not start with 0x".into(),
                     );
@@ -233,21 +239,17 @@ impl Store {
 
     /// Load the hybrid identity stored as `<name>_identity.json`, creating it
     /// on first use.
+    ///
+    /// A new identity is made only when the file does not exist. Any other
+    /// failure to read it (no permission, I/O error) or to parse it is
+    /// returned: replacing the identity would silently change the fingerprint
+    /// that clients have pinned, and destroy the old key.
     pub fn load_or_create_identity(&self, name: &str) -> Result<Identity, String> {
         let path = self.dir.join(format!("{name}_identity.json"));
-        if let Ok(bytes) = fs::read(&path).map(Zeroizing::new) {
-            let file: IdentityFile =
-                serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
-            let decoded = Zeroizing::new(
-                hex::decode(file.seed.as_str())
-                    .map_err(|_| format!("{}: bad seed", path.display()))?,
-            );
-            let mut seed = Zeroizing::new([0u8; SEED_LEN]);
-            if decoded.len() != SEED_LEN {
-                return Err(format!("{}: bad seed", path.display()));
-            }
-            seed.copy_from_slice(&decoded);
-            return Ok(Identity::from_seed(&seed));
+        match fs::read(&path).map(Zeroizing::new) {
+            Ok(bytes) => return parse_identity(&path, &bytes),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("read {}: {e}", path.display())),
         }
         let identity = Identity::generate().map_err(|e| e.to_string())?;
         let file = IdentityFile {
@@ -256,9 +258,30 @@ impl Store {
             seed: Zeroizing::new(hex::encode(identity.seed())),
         };
         let json = Zeroizing::new(serde_json::to_vec_pretty(&file).map_err(|e| e.to_string())?);
-        write_private(&path, &json)?;
-        Ok(identity)
+        if create_private(&path, &json)? {
+            return Ok(identity);
+        }
+        // Another process created the file between the read and the write.
+        // Its identity is the one on disk, so that is the one to use.
+        let bytes = fs::read(&path)
+            .map(Zeroizing::new)
+            .map_err(|e| format!("read {}: {e}", path.display()))?;
+        parse_identity(&path, &bytes)
     }
+}
+
+fn parse_identity(path: &Path, bytes: &[u8]) -> Result<Identity, String> {
+    let file: IdentityFile =
+        serde_json::from_slice(bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    let decoded = Zeroizing::new(
+        hex::decode(file.seed.as_str()).map_err(|_| format!("{}: bad seed", path.display()))?,
+    );
+    let mut seed = Zeroizing::new([0u8; SEED_LEN]);
+    if decoded.len() != SEED_LEN {
+        return Err(format!("{}: bad seed", path.display()));
+    }
+    seed.copy_from_slice(&decoded);
+    Ok(Identity::from_seed(&seed))
 }
 
 fn restrict(path: &Path, mode: u32) {
@@ -271,23 +294,74 @@ fn restrict(path: &Path, mode: u32) {
     let _ = (path, mode);
 }
 
-/// Write `bytes` to `path` atomically with owner-only permissions.
-fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let tmp = path.with_extension(format!("tmp-{}", std::process::id()));
-    let err = |e: std::io::Error| format!("write {}: {e}", path.display());
+/// A temp name next to `path` that no other writer uses: two processes, or
+/// two threads of one process, may write the same file at the same time.
+fn temp_path(path: &Path) -> PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    path.with_extension(format!(
+        "tmp-{}-{}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ))
+}
+
+/// Write `bytes` to a new owner-only file. `create_new`: an existing file is
+/// an error, never truncated. If the write fails after the file was created
+/// here, the partial file is removed; a file that could not be created is
+/// somebody else's (or nobody's) and is not touched.
+fn write_new_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
     {
-        let mut options = fs::OpenOptions::new();
-        options.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let mut file = options.open(&tmp).map_err(err)?;
-        file.write_all(bytes).map_err(err)?;
-        file.sync_all().map_err(err)?;
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
     }
-    fs::rename(&tmp, path).map_err(err)
+    let mut file = options.open(path)?;
+    file.write_all(bytes)
+        .and_then(|()| file.sync_all())
+        .inspect_err(|_| {
+            let _ = fs::remove_file(path);
+        })
+}
+
+/// Write `bytes` to `path` atomically with owner-only permissions, replacing
+/// what was there.
+fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let tmp = temp_path(path);
+    let err = |e: std::io::Error| format!("write {}: {e}", path.display());
+    write_new_private(&tmp, bytes).map_err(err)?;
+    fs::rename(&tmp, path).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        err(e)
+    })
+}
+
+/// Create `path` with `bytes` and owner-only permissions, unless it exists.
+/// Returns `false`, and changes nothing, when it already exists.
+///
+/// The content goes to a temp file that is then hard-linked to `path`. A
+/// link fails if the name is taken, so of several writers exactly one wins,
+/// and no reader ever sees half a file.
+fn create_private(path: &Path, bytes: &[u8]) -> Result<bool, String> {
+    let tmp = temp_path(path);
+    let err = |e: std::io::Error| format!("write {}: {e}", path.display());
+    write_new_private(&tmp, bytes).map_err(err)?;
+    let linked = fs::hard_link(&tmp, path);
+    let _ = fs::remove_file(&tmp);
+    match linked {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+        // A file system without hard links: create the file in place. Still
+        // never overwrites; a reader racing this write may see a partial
+        // file and report it as corrupt, which is an error, not a new key.
+        Err(_) => match write_new_private(path, bytes) {
+            Ok(()) => Ok(true),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+            Err(e) => Err(err(e)),
+        },
+    }
 }
 
 #[cfg(test)]
@@ -398,5 +472,206 @@ mod tests {
         let c = store.load_or_create_identity("client").unwrap();
         assert_eq!(a.public().fingerprint(), b.public().fingerprint());
         assert_ne!(a.public().fingerprint(), c.public().fingerprint());
+    }
+
+    #[test]
+    fn missing_identity_is_created_and_corrupt_one_is_an_error() {
+        let (_dir, store) = store();
+        let path = store.dir().join("server_identity.json");
+        assert!(!path.exists());
+        let made = store.load_or_create_identity("server").unwrap();
+        let on_disk: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(on_disk["fingerprint"], made.public().fingerprint_hex());
+        // No temp file is left next to it.
+        let names: Vec<String> = fs::read_dir(store.dir())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(names.iter().all(|n| !n.contains("tmp")), "{names:?}");
+
+        // Corrupt in every way: each is an error and the file stays as it is.
+        for bad in [
+            &b"not json"[..],
+            b"",
+            br#"{"algorithm":"x","fingerprint":"y","seed":"zz"}"#,
+            br#"{"algorithm":"x","fingerprint":"y","seed":"abcd"}"#,
+        ] {
+            fs::write(&path, bad).unwrap();
+            assert!(store.load_or_create_identity("server").is_err());
+            assert_eq!(fs::read(&path).unwrap(), bad, "the file was replaced");
+        }
+    }
+
+    /// EACCES is not "no identity yet": the old key must survive.
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_identity_is_an_error_and_is_not_replaced() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_dir, store) = store();
+        let path = store.dir().join("server_identity.json");
+        let before = store.load_or_create_identity("server").unwrap();
+        let bytes = fs::read(&path).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+        if fs::read(&path).is_ok() {
+            // Running as root: permissions do not stop the read, so there is
+            // nothing to test.
+            return;
+        }
+        let refused = store.load_or_create_identity("server").err().unwrap();
+        assert!(refused.contains("server_identity.json"), "{refused}");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), bytes, "the file was replaced");
+        let after = store.load_or_create_identity("server").unwrap();
+        assert_eq!(before.public().fingerprint(), after.public().fingerprint());
+    }
+
+    /// Several servers starting at once on an empty folder end up with one
+    /// identity, not one each with the last writer winning.
+    #[test]
+    fn concurrent_first_use_gives_one_identity() {
+        let (_dir, store) = store();
+        let threads: Vec<_> = (0..8)
+            .map(|_| {
+                let store = store.clone();
+                std::thread::spawn(move || {
+                    store
+                        .load_or_create_identity("server")
+                        .map(|id| id.public().fingerprint_hex())
+                })
+            })
+            .collect();
+        let prints: Vec<String> = threads
+            .into_iter()
+            .map(|t| t.join().unwrap().unwrap())
+            .collect();
+        let on_disk = store.load_or_create_identity("server").unwrap();
+        for p in &prints {
+            assert_eq!(*p, on_disk.public().fingerprint_hex());
+        }
+    }
+
+    #[test]
+    fn create_private_never_overwrites() {
+        let (_dir, store) = store();
+        let path = store.dir().join("x.json");
+        assert_eq!(create_private(&path, b"first"), Ok(true));
+        assert_eq!(create_private(&path, b"second"), Ok(false));
+        assert_eq!(fs::read(&path).unwrap(), b"first");
+        write_private(&path, b"third").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"third");
+    }
+
+    #[test]
+    fn wallet_file_without_index_is_index_zero() {
+        let (_dir, store) = store();
+        let r = store
+            .add_wallet(&Wallet::from_entropy(&[8; 32]), Some("old"))
+            .unwrap();
+        // Rewrite the file the way it looked before indexes existed.
+        let path = store.wallet_path(&r.address);
+        let mut json: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(json["index"], 0);
+        json.as_object_mut().unwrap().remove("index");
+        fs::write(&path, serde_json::to_vec(&json).unwrap()).unwrap();
+        let loaded = store.find_wallet("old").unwrap();
+        assert_eq!(loaded.index, 0);
+        assert_eq!(loaded.wallet().unwrap().address(), r.address);
+    }
+
+    #[test]
+    fn unreadable_wallet_files_do_not_hide_the_others() {
+        let (_dir, store) = store();
+        let good = store
+            .add_wallet(&Wallet::from_entropy(&[9; 32]), Some("good"))
+            .unwrap();
+        let wallets = store.dir().join("wallets");
+        fs::write(wallets.join("0xdead.json"), b"{ not json").unwrap();
+        fs::write(wallets.join("0xbeef.json"), br#"{"address":"0xbeef"}"#).unwrap();
+        fs::write(wallets.join("notes.txt"), b"hello").unwrap();
+        fs::write(wallets.join("README"), b"hello").unwrap();
+        let list = store.list_wallets().unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].address, good.address);
+        assert_eq!(store.find_wallet("good").unwrap().address, good.address);
+        // Adding still works next to the junk.
+        store
+            .add_wallet(&Wallet::from_entropy(&[10; 32]), None)
+            .unwrap();
+        assert_eq!(store.list_wallets().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn label_rules() {
+        let (_dir, store) = store();
+        let w = |b: u8| Wallet::from_entropy(&[b; 32]);
+        // Control characters are refused, wherever they are.
+        for bad in ["a\nb", "tab\there", "bell\u{7}", "esc\u{1b}[31m", "nul\0"] {
+            assert!(store.add_wallet(&w(20), Some(bad)).is_err(), "{bad:?}");
+        }
+        assert!(store.list_wallets().unwrap().is_empty());
+        // 64 characters is the limit, inclusive.
+        let r = store.add_wallet(&w(21), Some(&"l".repeat(64))).unwrap();
+        assert_eq!(r.label.len(), 64);
+        assert!(store.add_wallet(&w(22), Some(&"l".repeat(65))).is_err());
+        // Only whitespace means no label: the default name is used.
+        assert_eq!(
+            store.add_wallet(&w(23), Some(" \t ")).unwrap().label,
+            "wallet-1"
+        );
+        assert_eq!(
+            store.add_wallet(&w(24), Some("")).unwrap().label,
+            "wallet-2"
+        );
+        assert_eq!(store.add_wallet(&w(25), None).unwrap().label, "wallet-3");
+        // Surrounding whitespace is not part of a label.
+        assert_eq!(
+            store.add_wallet(&w(26), Some("  bob ")).unwrap().label,
+            "bob"
+        );
+    }
+
+    #[test]
+    fn next_free_index_fills_gaps_and_family_groups_by_mnemonic() {
+        let (_dir, store) = store();
+        let first = Wallet::from_entropy(&[30; 32]);
+        let phrase = first.mnemonic();
+        let at = |i: u32| Wallet::from_mnemonic_index(&phrase, i).unwrap();
+        let zero = store.add_wallet(&first, None).unwrap();
+        let two = store.add_wallet(&at(2), None).unwrap();
+        // Another mnemonic at index 1 does not count.
+        let other_phrase = Wallet::from_entropy(&[31; 32]).mnemonic();
+        let other = store
+            .add_wallet(
+                &Wallet::from_mnemonic_index(&other_phrase, 1).unwrap(),
+                None,
+            )
+            .unwrap();
+
+        // 0 and 2 are taken: the gap comes first.
+        assert_eq!(zero.next_free_index(&store.list_wallets().unwrap()), 1);
+        assert_eq!(two.next_free_index(&store.list_wallets().unwrap()), 1);
+        let one = store.add_wallet(&at(1), None).unwrap();
+        // 0, 1 and 2 are taken.
+        assert_eq!(zero.next_free_index(&store.list_wallets().unwrap()), 3);
+        // The other mnemonic only has index 1.
+        assert_eq!(other.next_free_index(&store.list_wallets().unwrap()), 0);
+        assert_eq!(zero.next_free_index(&[]), 0);
+
+        assert_eq!(zero.family(), one.family());
+        assert_eq!(zero.family(), two.family());
+        assert_ne!(zero.family(), other.family());
+        assert_eq!(zero.family().len(), 16);
+        // Known answer: the family id is shown to users and stored by
+        // clients, so its derivation must not drift.
+        assert_eq!(
+            store
+                .add_wallet(&Wallet::from_entropy(&[1; 32]), None)
+                .unwrap()
+                .family(),
+            "c6024ff98945543d"
+        );
+        assert_eq!(zero.public_json()["family"], zero.family());
+        assert_eq!(two.summary_json()["family"], zero.family());
     }
 }

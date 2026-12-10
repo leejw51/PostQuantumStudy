@@ -166,12 +166,20 @@ where
     let (handler_side, bridge_side) = tokio::io::duplex(channel::MAX_FRAME);
     let (bridge_read, mut bridge_write) = tokio::io::split(bridge_side);
 
+    // Set by whichever direction fails; both directions stop when it is.
+    let closed = CancellationToken::new();
+
     // Frames in -> lines to the handler.
     let inbound = {
         let writer = writer.clone();
+        let closed = closed.clone();
         async move {
             loop {
-                match reader.recv().await {
+                let received = tokio::select! {
+                    _ = closed.cancelled() => break,
+                    received = reader.recv() => received,
+                };
+                match received {
                     Ok(Some(frame)) => match serde_json::from_slice::<Value>(&frame) {
                         Ok(value) => {
                             let mut line = value.to_string().into_bytes();
@@ -197,18 +205,26 @@ where
         }
     };
     // Lines from the handler -> frames out.
+    //
+    // A reply that cannot be sent (too large for one frame, or the socket
+    // failed) ends the whole session. Stopping only this direction would
+    // leave a client that sends requests and waits for ever for answers; a
+    // closed connection is the one signal every client understands.
     let outbound = {
         let writer = writer.clone();
+        let closed = closed.clone();
         async move {
             let mut lines = BufReader::new(bridge_read).lines();
             while let Ok(Some(line)) = lines.next_line().await {
                 if line.is_empty() {
                     continue;
                 }
-                if writer.lock().await.send(line.as_bytes()).await.is_err() {
-                    break;
+                if let Err(e) = writer.lock().await.send(line.as_bytes()).await {
+                    closed.cancel();
+                    return Err(e);
                 }
             }
+            Ok(())
         }
     };
     let session = async move {
@@ -222,13 +238,218 @@ where
             Err(e) => tracing::debug!("mcp session did not initialize: {e}"),
         }
     };
-    // When the inbound side ends (close, tamper, replay) everything stops and
-    // the socket is dropped.
-    let outbound = tokio::spawn(outbound);
+    // When the inbound side ends (close, tamper, replay, or a reply that
+    // could not be sent) everything stops and the socket is dropped.
+    let mut outbound = tokio::spawn(outbound);
     let session = tokio::spawn(session);
     inbound.await;
     let _ = tokio::time::timeout(std::time::Duration::from_millis(200), session).await;
-    outbound.abort();
+    // If the outbound side is what ended the session, it has finished and
+    // its error is the reason to report; otherwise it is stopped here.
+    let sent = if closed.is_cancelled() {
+        (&mut outbound).await.unwrap_or(Ok(()))
+    } else {
+        outbound.abort();
+        Ok(())
+    };
     writer.lock().await.shutdown().await;
-    Ok(())
+    sent.map_err(|e| anyhow::anyhow!("a reply could not be sent, session closed: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{channel::ServerPin, store::Store, wallet::Wallet};
+    use std::time::Duration;
+
+    const WAIT: Duration = Duration::from_secs(30);
+
+    /// A reply too large for one frame cannot be delivered. The session must
+    /// end, not stay half open with the client waiting for an answer.
+    #[tokio::test]
+    async fn a_reply_over_the_frame_limit_ends_the_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        store
+            .add_wallet(&Wallet::from_entropy(&[1; 32]), Some("alice"))
+            .unwrap();
+        let identity = Arc::new(Identity::generate().unwrap());
+        let pin = ServerPin::Fingerprint(identity.public().fingerprint());
+        let options = PqOptions {
+            identity,
+            policy: ClientPolicy::AllowAny,
+            config: ChannelConfig::default(),
+        };
+        let (client_side, server_side) = tokio::io::duplex(1 << 16);
+        let server = tokio::spawn(async move {
+            serve_pq_connection(server_side, Arc::new(App::new(store)), &options).await
+        });
+
+        let (mut reader, mut writer, _) = tokio::time::timeout(
+            WAIT,
+            channel::connect(client_side, &pin, None, ChannelConfig::default()),
+        )
+        .await
+        .expect("handshake in time")
+        .unwrap();
+        let send = |v: Value| v.to_string().into_bytes();
+        writer
+            .send(&send(json!({
+                "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                "params": { "protocolVersion": "2025-06-18", "capabilities": {},
+                            "clientInfo": { "name": "t", "version": "0" } },
+            })))
+            .await
+            .unwrap();
+        let hello = tokio::time::timeout(WAIT, reader.recv())
+            .await
+            .expect("initialize answered in time")
+            .unwrap()
+            .unwrap();
+        assert!(String::from_utf8_lossy(&hello).contains("serverInfo"));
+        writer
+            .send(&send(
+                json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
+            ))
+            .await
+            .unwrap();
+
+        // A small call works: the session is healthy before the big one.
+        writer
+            .send(&send(json!({
+                "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                "params": { "name": "wallet_list", "arguments": {} },
+            })))
+            .await
+            .unwrap();
+        let listed = tokio::time::timeout(WAIT, reader.recv())
+            .await
+            .expect("wallet_list answered in time")
+            .unwrap()
+            .unwrap();
+        assert!(String::from_utf8_lossy(&listed).contains("alice"));
+
+        // The envelope comes back in hex, twice the size of the plaintext:
+        // a request that fits in a frame, a reply that does not.
+        let plaintext = "x".repeat(channel::record::MAX_PLAINTEXT * 6 / 10);
+        writer
+            .send(&send(json!({
+                "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                "params": { "name": "envelope_seal",
+                            "arguments": { "recipient": "alice", "context": "c", "plaintext": plaintext } },
+            })))
+            .await
+            .unwrap();
+        // No frame arrives for id 3: the connection closes instead.
+        let end = tokio::time::timeout(WAIT, reader.recv())
+            .await
+            .expect("the session must end, not hang");
+        assert!(matches!(end, Ok(None) | Err(_)), "got a frame: {end:?}");
+        // The server side has finished too, and says why.
+        let outcome = tokio::time::timeout(WAIT, server)
+            .await
+            .expect("the server task must finish")
+            .unwrap();
+        let reason = outcome.err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(
+            reason.contains("could not be sent") && reason.contains("exceeds the limit"),
+            "{reason:?}"
+        );
+    }
+
+    /// The web backend opens one HTTP session per request. Each one must be
+    /// forgotten when it is closed, or the server's lists grow for ever.
+    #[tokio::test]
+    async fn closed_http_sessions_are_forgotten() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = Arc::new(App::new(Store::open(dir.path()).unwrap()));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+        let ct = CancellationToken::new();
+        let server = tokio::spawn(serve_http(listener, app.clone(), None, ct.clone()));
+        let http = reqwest::Client::new();
+        let post = |session: Option<String>, body: Value| {
+            let mut request = http
+                .post(&url)
+                .timeout(WAIT)
+                .header("Content-Type", "application/json")
+                .header("Accept", "application/json, text/event-stream")
+                .header("Mcp-Protocol-Version", "2025-06-18")
+                .body(body.to_string());
+            if let Some(id) = session {
+                request = request.header("Mcp-Session-Id", id);
+            }
+            request.send()
+        };
+        let eventually = |what: &'static str, want: (usize, usize)| {
+            let app = app.clone();
+            async move {
+                let deadline = tokio::time::Instant::now() + WAIT;
+                while app.session_counts() != want {
+                    assert!(
+                        tokio::time::Instant::now() < deadline,
+                        "{what}: {:?}, expected {want:?}",
+                        app.session_counts()
+                    );
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            }
+        };
+
+        for round in 0..12 {
+            let opened = post(
+                None,
+                json!({
+                    "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                    "params": { "protocolVersion": "2025-06-18", "capabilities": {},
+                                "clientInfo": { "name": "t", "version": "0" } },
+                }),
+            )
+            .await
+            .unwrap();
+            assert_eq!(opened.status().as_u16(), 200);
+            let session = opened
+                .headers()
+                .get("mcp-session-id")
+                .expect("a session id")
+                .to_str()
+                .unwrap()
+                .to_string();
+            let _ = opened.bytes().await;
+            let ready = post(
+                Some(session.clone()),
+                json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
+            )
+            .await
+            .unwrap();
+            assert!(ready.status().is_success(), "{}", ready.status());
+            let subscribed = post(
+                Some(session.clone()),
+                json!({ "jsonrpc": "2.0", "id": 2, "method": "resources/subscribe",
+                        "params": { "uri": crate::server::WALLETS_URI } }),
+            )
+            .await
+            .unwrap();
+            assert!(subscribed.status().is_success());
+            let _ = subscribed.bytes().await;
+            eventually("session registered", (1, 1)).await;
+
+            // The client closes its session, as the web backend does.
+            let closed = http
+                .delete(&url)
+                .timeout(WAIT)
+                .header("Mcp-Session-Id", session)
+                .send()
+                .await
+                .unwrap();
+            assert!(
+                closed.status().is_success(),
+                "round {round}: {}",
+                closed.status()
+            );
+            eventually("session forgotten", (0, 0)).await;
+        }
+        ct.cancel();
+        let _ = tokio::time::timeout(WAIT, server).await;
+    }
 }
