@@ -45,10 +45,12 @@ URL as a Streamable HTTP server.
 
 ## One full run
 
+Handshake, `tools/list`, `tools/call`, over the post-quantum channel (unedited):
+
 ```
-$ pq-cli -t pq --addr 127.0.0.1:18788 --server-key 7c2177…00af demo
+$ pq-cli -t pq --addr 127.0.0.1:18788 --server-key e1c72eaa1b7f52fc12cf44b8be1c0d33fecebe60eb7a822961dc9aa4a584f147 demo
 == connected over pq ==
-post-quantum handshake ok: X25519+ML-KEM-768, server key 7c217703e34d…e32c00af
+post-quantum handshake ok: X25519+ML-KEM-768, server key e1c72eaa1b7f52fc12cf44b8be1c0d33fecebe60eb7a822961dc9aa4a584f147
 server: pq-mcp 0.1.0 (MCP 2025-11-25)
 session protection: X25519+ML-KEM-768 key agreement, Ed25519+ML-DSA-65 server signature, ChaCha20-Poly1305 records
 
@@ -56,23 +58,33 @@ session protection: X25519+ML-KEM-768 key agreement, Ed25519+ML-DSA-65 server si
   pq_info                  Algorithms and parameters
   chain_note               Layer 1 and quantum computers
   wallet_create            Create a random wallet
-  ...
+  wallet_import            Import a wallet
+  wallet_list              List wallets
+  wallet_get               Show a wallet
+  wallet_export_mnemonic   Export a mnemonic (secret)
+  wallet_delete            Delete a wallet
+  sign_message             Sign a message
+  verify_message           Verify a signature
+  pq_sign                  Sign a message (alias)
+  pq_verify                Verify a signature (alias)
+  envelope_seal            Encrypt to a wallet
+  envelope_open            Decrypt with a wallet
   crack_run                Crack a security assumption
 
 == tools/call wallet_create ==
-address    : 0x6A97984866b982C2C396De205D60F33bFEb61Aff  (label wallet-1)
-public key : b435993afed7bb963f897022...375541a3 (2592 bytes)
+address    : 0x8bA9aE5d74d38552DBEB34F1660ced4ECA08d5F5  (label wallet-1)
+public key : 7696baa7e44ea5558d03caf8...7fc39dad (2592 bytes)
 
 == tools/call sign_message ==
 message    : "Hello, post-quantum world!"
-signature  : 253ca7dca8554897b38ec3ef...32383b40 (4627 bytes)
+signature  : 3904f73bbc18bef1225db572...2a31363f (4627 bytes)
 
 == tools/call verify_message ==
 genuine message  : valid = true
 tampered message : valid = false (expected false)
-```
 
-(The wallet lines are from the same command over stdio; addresses differ per run.)
+demo wallet deleted
+```
 
 ## Handshake
 

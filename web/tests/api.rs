@@ -170,6 +170,12 @@ async fn live_crack_selftest_and_local_only() {
     let dir = tempfile::tempdir().unwrap();
     let web = start(dir.path());
 
+    let web_status: Value = reqwest::get(format!("{}/api/status", web.url))
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
     let crack = post(&web, "/api/crack", json!({ "demo": "all" })).await;
     assert_eq!(crack["all_defended"], true, "{crack}");
     assert_eq!(
@@ -210,4 +216,22 @@ async fn live_crack_selftest_and_local_only() {
     // The autotest hook is off unless asked for.
     let hook = client.post(format!("{}/api/autotest", web.url)).body("x");
     assert_eq!(status(hook).await, 404);
+
+    // The MCP server that pq-web started must not outlive it, even when
+    // pq-web is killed outright (regression: it used to be left running).
+    let mcp_health = web_status["transports"]["http"]["target"]
+        .as_str()
+        .unwrap()
+        .replace("/mcp", "/health");
+    assert_eq!(status(client.get(&mcp_health)).await, 200);
+    drop(web);
+    let mut gone = false;
+    for _ in 0..50 {
+        if client.get(&mcp_health).send().await.is_err() {
+            gone = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert!(gone, "pq-mcp child still answering after pq-web was killed");
 }

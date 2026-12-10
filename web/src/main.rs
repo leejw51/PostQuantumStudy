@@ -116,6 +116,9 @@ fn start_mcp_server(
     let mut child = Command::new(bin)
         .arg("--data-dir")
         .arg(data_dir)
+        // The child holds the read end of this pipe and stops when it
+        // closes, so it cannot outlive this process even if we are killed.
+        .arg("--exit-on-stdin-close")
         .args([
             "serve",
             "--http-addr",
@@ -123,7 +126,7 @@ fn start_mcp_server(
             "--pq-addr",
             "127.0.0.1:0",
         ])
-        .stdin(Stdio::null())
+        .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
@@ -370,6 +373,22 @@ fn router(state: Arc<AppState>, dist: PathBuf) -> Router {
         .layer(middleware::from_fn(local_only))
 }
 
+/// Ctrl-C or SIGTERM.
+async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        if let Ok(mut term) = signal(SignalKind::terminate()) {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = term.recv() => {}
+            }
+            return;
+        }
+    }
+    let _ = tokio::signal::ctrl_c().await;
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
@@ -400,9 +419,7 @@ async fn main() -> anyhow::Result<()> {
         state.pq_addr, state.fingerprint
     );
     axum::serve(listener, router(state, cli.dist))
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
+        .with_graceful_shutdown(shutdown_signal())
         .await?;
     Ok(())
 }

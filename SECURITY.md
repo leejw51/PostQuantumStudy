@@ -116,6 +116,23 @@ Audit of this code (10 Dec 2026), per decoder:
 Tests: `mcp/src/channel/tests_canonical.rs`. The added checks run on public data only; no
 secret-dependent branch was introduced.
 
+## The web test console
+
+`pq-web` is a local testing tool, not a hardened service.
+
+- It binds to loopback by default and refuses requests whose `Host` is not a
+  loopback name (DNS rebinding) or whose `Origin` is another site (a foreign
+  page calling the API). Tested in `web/tests/api.rs`.
+- It has no login. Any local user or process that can reach the port can use
+  every tool, including `wallet_export_mnemonic`: the mnemonic then crosses
+  plaintext loopback HTTP into the browser page.
+- It starts its own `pq-mcp serve`, whose HTTP listener has no bearer token
+  (loopback only, Host and Origin checked by the MCP server).
+- Browser to backend is plain HTTP. Only the backend-to-server hop can be
+  post-quantum, when the `pq` transport is selected.
+- `POST /api/autotest` writes a file and exists for the headless browser test.
+  It answers 404 unless `pq-web` was started with `--autotest-report`.
+
 ## Known limitations
 
 - Toy. Not audited. No formal analysis of the handshake.

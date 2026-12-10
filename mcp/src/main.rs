@@ -29,6 +29,10 @@ struct Cli {
     /// Restrict the server to these tools (repeatable). Default: all tools
     #[arg(long = "allow-tool", global = true)]
     allow_tools: Vec<String>,
+    /// For a listener started by another program: stop when stdin closes,
+    /// which happens when that program exits, however it exits
+    #[arg(long, global = true)]
+    exit_on_stdin_close: bool,
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -115,6 +119,13 @@ async fn main() -> anyhow::Result<()> {
             ct.cancel();
         }
     });
+    let listener = !matches!(cli.command, None | Some(Command::Stdio));
+    if cli.exit_on_stdin_close && listener {
+        std::thread::spawn(|| {
+            let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+            std::process::exit(0);
+        });
+    }
 
     match cli.command.unwrap_or(Command::Stdio) {
         Command::Stdio => transports::serve_stdio(Arc::new(app)).await,

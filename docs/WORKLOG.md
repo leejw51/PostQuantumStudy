@@ -26,7 +26,8 @@ Short notes on what was done, what failed and what was decided. 2026-12-10.
 - Client auth is the first encrypted record instead of a third plaintext
   message, so the client's identity is not visible on the wire.
 - Tool failures are `isError` results; unknown tool or bad arguments are -32602.
-- The web backend is the MCP client; the browser never holds keys.
+- The web backend is the MCP client. Signing happens on the MCP server; a
+  mnemonic reaches the browser only when the user clicks Export.
 - Dropped an early idea of extra "crypto lab" demos (nonce reuse, toy Shor) to
   keep to the spec's five. The classical break is explained, not simulated.
 
@@ -45,6 +46,10 @@ Short notes on what was done, what failed and what was decided. 2026-12-10.
 - Web backend hung on any tool that emitted a notification: the drain loop
   pushed items back into the queue it was reading. Found by the headless
   browser run, fixed, covered by `web/tests/api.rs`.
+- Killing `pq-web` left its `pq-mcp serve` child running (found in review:
+  four strays from test runs). The child now gets a pipe as stdin and
+  `--exit-on-stdin-close`, so it stops when the parent dies for any reason;
+  `pq-web` also handles SIGTERM. Regression test in `web/tests/api.rs`.
 - Headless Chrome `--virtual-time-budget --dump-dom` never returned with the
   WASM page. The page now posts its autotest result to the backend, which
   accepts it only when started with `--autotest-report`.
