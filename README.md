@@ -1,0 +1,159 @@
+# pq-mcp: a post-quantum MCP server in Rust
+
+An MCP (Model Context Protocol) server whose remote transport is protected by a
+hybrid post-quantum channel, with a wallet that signs with ML-DSA. It comes with
+a CLI client, a web test console, and demos that attack the channel's security
+assumptions.
+
+Study project. Not audited. See [SECURITY.md](SECURITY.md) for what it does and
+does not protect.
+
+| Folder | What | Binary |
+|---|---|---|
+| `mcp/` | MCP server, hybrid channel, wallet, attack demos | `pq-mcp` |
+| `cli/` | MCP client for all three transports, self-test | `pq-cli` |
+| `web/` | axum backend + Rust/WASM page for testing the server | `pq-web` |
+| `docs/` | [SPEC.md](docs/SPEC.md) (written first), [WORKLOG.md](docs/WORKLOG.md) | |
+
+Wallets and identities are stored in `~/.postquantumstudy` (override with
+`--data-dir` or `$PQSTUDY_HOME`).
+
+## Run
+
+```sh
+make check          # fmt, clippy -D warnings, all tests
+make demo           # one full run over stdio
+make crack          # attack demos
+make selftest       # 47-point MCP conformance checklist
+make serve          # HTTP on 127.0.0.1:8787/mcp, PQ channel on 127.0.0.1:8788
+make web            # test console at http://127.0.0.1:8080 (needs trunk)
+make web-autotest   # drive the real page in headless Chrome
+```
+
+Client against a running server over the post-quantum channel:
+
+```sh
+pq-mcp serve                      # prints: pq listening on ADDR fingerprint HEX
+pq-cli -t pq --addr 127.0.0.1:8788 --server-key HEX demo
+pq-cli -t pq --addr 127.0.0.1:8788 --server-key HEX crack --live
+pq-cli -t http --url http://127.0.0.1:8787/mcp tools
+pq-cli call sign_message wallet=alice message=hi      # stdio, spawns pq-mcp
+```
+
+To use it from an MCP host, register `pq-mcp stdio` as a command, or the HTTP
+URL as a Streamable HTTP server.
+
+## One full run
+
+```
+$ pq-cli -t pq --addr 127.0.0.1:18788 --server-key 7c2177…00af demo
+== connected over pq ==
+post-quantum handshake ok: X25519+ML-KEM-768, server key 7c217703e34d…e32c00af
+server: pq-mcp 0.1.0 (MCP 2025-11-25)
+session protection: X25519+ML-KEM-768 key agreement, Ed25519+ML-DSA-65 server signature, ChaCha20-Poly1305 records
+
+== tools/list: 15 tools ==
+  pq_info                  Algorithms and parameters
+  chain_note               Layer 1 and quantum computers
+  wallet_create            Create a random wallet
+  ...
+  crack_run                Crack a security assumption
+
+== tools/call wallet_create ==
+address    : 0x6A97984866b982C2C396De205D60F33bFEb61Aff  (label wallet-1)
+public key : b435993afed7bb963f897022...375541a3 (2592 bytes)
+
+== tools/call sign_message ==
+message    : "Hello, post-quantum world!"
+signature  : 253ca7dca8554897b38ec3ef...32383b40 (4627 bytes)
+
+== tools/call verify_message ==
+genuine message  : valid = true
+tampered message : valid = false (expected false)
+```
+
+(The wallet lines are from the same command over stdio; addresses differ per run.)
+
+## Handshake
+
+```
+Client                                             Server
+  | ClientHello: suites[0x11], x25519 pk,             |
+  |   ML-KEM-768 pk, nonce                            |
+  |-------------------------------------------------->|
+  |                                                   | encapsulate to ML-KEM pk
+  | ServerHello: x25519 pk, ML-KEM ct, nonce,         | sign transcript with
+  |   server key, Ed25519 sig || ML-DSA-65 sig        | Ed25519 AND ML-DSA-65
+  |<--------------------------------------------------|
+  | check pinned key, both signatures                 |
+  | master = HKDF-SHA3-256(ss_pq || ss_x,             |
+  |          salt = nonces, info = transcript hash)   |
+  |== ChaCha20-Poly1305 records, seq in the nonce ====|
+  | [optional] client signature in the first record   |
+  | JSON-RPC (MCP), one message per record            |
+```
+
+## Design choices
+
+- **Hybrid key agreement.** The session key is derived from both the X25519 and
+  the ML-KEM secret. An attacker must break both: Shor against X25519 is not
+  enough, and neither is a future break of the newer lattice scheme.
+- **Signatures need both halves (AND).** For authentication the weaker scheme
+  decides. If either signature alone were accepted, forging the breakable one
+  would be enough, so the hybrid would be as weak as its weakest part.
+- **Transcript bound into signature and KDF.** Every hello byte is hashed,
+  signed by the server and mixed into the keys. Removing the post-quantum suite
+  or changing a key share in transit yields a bad signature or different keys.
+  There is also no classical-only suite to downgrade to.
+- **Sequence number in the nonce, never on the wire.** A replayed or reordered
+  record is decrypted with the wrong nonce, fails the tag, and closes the session.
+- **One byte encoding per value.** After Abelian's ABEL-001: decoders reject
+  non-canonical keys, suite lists and trailing bytes before anything is hashed.
+  See "Canonical encoding" in SECURITY.md.
+- **Maintained crates only** (`ml-kem`, `ml-dsa`, dalek, RustCrypto), no
+  hand-written lattice code, `#![forbid(unsafe_code)]` everywhere.
+
+## MCP coverage
+
+Built on the official Rust SDK (`rmcp`). Transports: stdio, Streamable HTTP
+(sessions and the stateless 2026-07-28 mode), and the PQ channel. Features:
+tools (15, with output schemas and annotations), resources and templates,
+subscriptions, prompts, completion, logging, progress, pagination, ping.
+Not implemented: sampling, elicitation, roots (server-to-client requests this
+server has no use for), and OAuth; HTTP has an optional static bearer token.
+
+## Crack the assumptions
+
+`pq-cli crack`, the `crack_run` tool, or the "Crack assumptions" page of the web
+console. Each demo plays the attacker against the real code:
+
+| Demo | Assumption | Result |
+|---|---|---|
+| downgrade | A8, A1 | hello without ML-KEM is refused |
+| mitm | A2, A8 | wrong key, wrong signer, or edited hello is refused |
+| replay | A7 | resent frame closes the session |
+| tamper | A4 | one flipped bit closes the session |
+| reorder | A7 | swapped frames close the session |
+| classical | A1 | explained only: no quantum computer was used |
+
+`attacks.rs` has a test that the demos report NOT DEFENDED against a server
+with a check removed, so a green result is not vacuous.
+
+## Best use case
+
+An AI agent that calls tools on a remote MCP server, where the traffic has a
+long life: (1) tool inputs and outputs recorded today must not be readable once
+X25519 falls (harvest now, decrypt later), so use the `pq` transport; (2) what
+the agent signs today ("approved transfer 42") must still be attributable in ten
+years, so sign with ML-DSA instead of ECDSA. The web console's "Best use case"
+page runs this scenario step by step.
+
+## Limitations
+
+- Only the `pq` transport is quantum-safe in transit. stdio and HTTP are plaintext.
+- Wallet mnemonics and the server identity are unencrypted files (mode 0600).
+- The wallet address looks like an EVM address but is a hash of an ML-DSA-87
+  key. It cannot sign chain transactions; funds sent to it are lost.
+- Rekeying is by message count only; no time-based rekey, no session resumption.
+- Server keys are pinned by fingerprint; there is no PKI or key rotation.
+- No formal proof, no audit, no side-channel review beyond what the crates give.
