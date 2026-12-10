@@ -5,7 +5,7 @@ use std::{path::PathBuf, sync::Arc};
 
 use clap::{Args, Parser, Subcommand};
 use pq_mcp::{
-    channel::{ChannelConfig, ClientPolicy, DEFAULT_REKEY_AFTER},
+    channel::{ChannelConfig, ClientPolicy},
     server::App,
     store::Store,
     transports::{self, PqOptions},
@@ -70,9 +70,6 @@ struct PqArgs {
     /// Only accept clients whose identity fingerprint is listed (repeatable)
     #[arg(long = "allow-client")]
     allow_clients: Vec<String>,
-    /// Messages per direction before traffic keys are replaced
-    #[arg(long, default_value_t = DEFAULT_REKEY_AFTER)]
-    rekey_after: u64,
 }
 
 fn pq_options(store: &Store, args: &PqArgs) -> anyhow::Result<PqOptions> {
@@ -86,9 +83,9 @@ fn pq_options(store: &Store, args: &PqArgs) -> anyhow::Result<PqOptions> {
         } else {
             ClientPolicy::Allowlist(args.allow_clients.clone())
         },
-        config: ChannelConfig {
-            rekey_after: args.rekey_after,
-        },
+        // The rekey interval is a protocol constant: both ends must agree
+        // and it is not negotiated, so it is not a command-line option.
+        config: ChannelConfig::default(),
     })
 }
 
