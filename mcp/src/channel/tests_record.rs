@@ -291,3 +291,119 @@ async fn oversized_frame_rejected_before_allocation() {
     .await;
     assert!(matches!(r, Err(ChannelError::FrameTooLarge(_))));
 }
+
+/// The frame a sealer would produce at sequence number `seq`, built from the
+/// frame format directly (the sealer refuses to produce the last one).
+fn frame_at(key: &[u8; 32], dir: Direction, seq: u64, plaintext: &[u8]) -> Vec<u8> {
+    use chacha20poly1305::{
+        aead::{Aead, Payload},
+        ChaCha20Poly1305, KeyInit, Nonce,
+    };
+    let len = ((plaintext.len() + TAG_LEN) as u32).to_be_bytes();
+    let mut nonce = [0u8; 12];
+    nonce[4..].copy_from_slice(&seq.to_be_bytes());
+    let direction = match dir {
+        Direction::ClientToServer => 0x01,
+        Direction::ServerToClient => 0x02,
+    };
+    let aad = [len[0], len[1], len[2], len[3], direction];
+    let body = ChaCha20Poly1305::new(key.into())
+        .encrypt(
+            &Nonce::from(nonce),
+            Payload {
+                msg: plaintext,
+                aad: &aad,
+            },
+        )
+        .unwrap();
+    [&len[..], &body].concat()
+}
+
+/// A7: the counter is the nonce. At its last value both ends report
+/// exhaustion; they never wrap to 0 and reuse a nonce under the same key.
+#[test]
+fn sequence_number_exhaustion_is_an_error_not_a_wrap() {
+    // No counter value reached below is a multiple of the rekey interval
+    // (u64::MAX is odd), so the key stays [7; 32] throughout.
+    let (mut s, mut o) = pair(C2S, DEFAULT_REKEY_AFTER);
+
+    // The hand-built frame is the real format: it opens at an ordinary seq.
+    s.set_seq(41);
+    o.set_seq(41);
+    assert_eq!(
+        frame_at(&[7u8; 32], C2S, 41, b"hello"),
+        s.seal(b"hello").unwrap()
+    );
+    assert_eq!(
+        o.open_frame(&frame_at(&[7u8; 32], C2S, 41, b"hello"))
+            .unwrap(),
+        b"hello"
+    );
+
+    // One before the end still works and lands on the last value.
+    s.set_seq(u64::MAX - 1);
+    o.set_seq(u64::MAX - 1);
+    assert_eq!(o.open_frame(&s.seal(b"last").unwrap()).unwrap(), b"last");
+    assert_eq!((s.seq(), o.seq()), (u64::MAX, u64::MAX));
+
+    // At the end: an error, the counter stays, and it keeps being an error.
+    for _ in 0..2 {
+        assert_eq!(s.seal(b"x"), Err(ChannelError::SeqExhausted));
+        assert_eq!(s.seq(), u64::MAX);
+    }
+    let frame = frame_at(&[7u8; 32], C2S, u64::MAX, b"x");
+    for _ in 0..2 {
+        assert_eq!(o.open_frame(&frame), Err(ChannelError::SeqExhausted));
+        assert_eq!(o.seq(), u64::MAX);
+    }
+    // In particular the counter did not wrap: a frame for seq 0 does not open.
+    assert_eq!(
+        o.open_frame(&frame_at(&[7u8; 32], C2S, 0, b"x")),
+        Err(ChannelError::Decrypt)
+    );
+}
+
+/// `rekey_after = 0` would mean "divide by zero" or "never"; it is treated
+/// as 1, a new key for every frame.
+#[test]
+fn rekey_after_zero_behaves_as_one() {
+    let (mut s, mut o) = pair(C2S, 0);
+    for i in 0..5u8 {
+        assert_eq!(o.open_frame(&s.seal(&[i]).unwrap()).unwrap(), [i]);
+    }
+    assert_eq!(s.rekeys(), 5);
+    // Frame for frame the same bytes as an explicit 1, and each opens the
+    // other's.
+    let (mut zero, mut one) = (
+        Sealer::new(&[7u8; 32], C2S, 0),
+        Sealer::new(&[7u8; 32], C2S, 1),
+    );
+    let mut opener_one = Opener::new(&[7u8; 32], C2S, 1);
+    for i in 0..4u8 {
+        let frame = zero.seal(&[i]).unwrap();
+        assert_eq!(frame, one.seal(&[i]).unwrap());
+        assert_eq!(opener_one.open_frame(&frame).unwrap(), [i]);
+    }
+    // And it is not "never": a receiver that keeps the first key loses sync
+    // at the second frame.
+    let mut s = Sealer::new(&[7u8; 32], C2S, 0);
+    let mut never = Opener::new(&[7u8; 32], C2S, u64::MAX);
+    assert!(never.open_frame(&s.seal(b"a").unwrap()).is_ok());
+    assert_eq!(
+        never.open_frame(&s.seal(b"b").unwrap()),
+        Err(ChannelError::Decrypt)
+    );
+}
+
+/// The smallest legal frame is a tag with no plaintext (an empty message,
+/// such as the anonymous ClientFinish).
+#[test]
+fn a_frame_of_exactly_one_tag_is_accepted() {
+    assert_eq!(Opener::check_len(TAG_LEN as u32), Ok(TAG_LEN));
+    assert!(Opener::check_len(TAG_LEN as u32 - 1).is_err());
+    let (mut s, mut o) = pair(S2C, DEFAULT_REKEY_AFTER);
+    let frame = s.seal(b"").unwrap();
+    assert_eq!(frame.len(), 4 + TAG_LEN);
+    assert_eq!(&frame[..4], &(TAG_LEN as u32).to_be_bytes());
+    assert_eq!(o.open_frame(&frame).unwrap(), b"");
+}

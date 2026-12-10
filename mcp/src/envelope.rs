@@ -375,4 +375,33 @@ mod tests {
         );
         assert_eq!(k.open(CTX, &a).unwrap(), b"x");
     }
+
+    /// Known answer: an envelope sealed with fixed randomness to a fixed
+    /// recipient. Its bytes depend on the key derivation (`HKDF_SALT`, the
+    /// order of the two shared secrets, the `info` layout) and on the layout
+    /// of the envelope. A change to any of them makes every envelope sealed
+    /// before unreadable, and nothing else would notice: seal and open would
+    /// still agree with each other. This value was produced by this code
+    /// once and must never change.
+    #[test]
+    fn known_answer_envelope() {
+        let recipient = crate::wallet::Wallet::from_entropy(&[1; 32]);
+        let entropy = [5u8; SEAL_ENTROPY_LEN];
+        let sealed = seal_with_entropy(
+            &recipient.encryption_public_key(),
+            "kat-context",
+            b"known answer",
+            &entropy,
+        )
+        .unwrap();
+        assert_eq!(sealed.len(), OVERHEAD + 12);
+        assert_eq!(
+            hex::encode(Sha3_256::digest(&sealed)),
+            "461e84f76a77c2764f8d181a4fe2c9ae0ab69ede388a8ed28a0604b2d1eff3da"
+        );
+        assert_eq!(
+            recipient.open_envelope("kat-context", &sealed).unwrap(),
+            b"known answer"
+        );
+    }
 }

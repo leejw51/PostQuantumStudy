@@ -127,6 +127,13 @@ impl Sealer {
         self.0.seq
     }
 
+    /// Jump to a sequence number, to test the end of the counter without
+    /// sending 2^64 frames.
+    #[cfg(test)]
+    pub(crate) fn set_seq(&mut self, seq: u64) {
+        self.0.seq = seq;
+    }
+
     pub fn rekeys(&self) -> u64 {
         self.0.rekeys
     }
@@ -189,5 +196,11 @@ impl Opener {
 
     pub fn seq(&self) -> u64 {
         self.0.seq
+    }
+
+    /// See [`Sealer::set_seq`].
+    #[cfg(test)]
+    pub(crate) fn set_seq(&mut self, seq: u64) {
+        self.0.seq = seq;
     }
 }

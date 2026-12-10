@@ -350,4 +350,63 @@ mod tests {
             &w.address().to_lowercase()
         ));
     }
+
+    /// Known answers for entropy `[1; 32]`. Wallets are derived from a
+    /// mnemonic by rules of this program alone (the two domain strings above
+    /// and the two in `envelope.rs`), so nothing outside would notice if a
+    /// rule changed: every existing mnemonic would quietly give other keys
+    /// and another address. These values were produced by this code once and
+    /// must never change. If this test fails, the derivation was changed.
+    #[test]
+    fn known_answer_vectors() {
+        let first = wallet(1);
+        assert_eq!(
+            first.mnemonic().as_str(),
+            "absurd amount doctor acoustic avoid letter advice cage \
+             absurd amount doctor acoustic avoid letter advice cage \
+             absurd amount doctor acoustic avoid letter advice comic"
+        );
+        let second = Wallet::from_mnemonic_index(&first.mnemonic(), 1).unwrap();
+        let digest = |bytes: &[u8]| hex::encode(Sha3_256::digest(bytes));
+        // (index, address, SHA3-256 of the ML-DSA-87 public key, SHA3-256 of
+        // the public encryption bundle, SHA3-256 of a signature)
+        let expected = [
+            (
+                &first,
+                "0xe7c7a8c96f237bF78006aA9aE18bE29399bbF99c",
+                "53234bb51c35d9b748e8de68f36ed4e26de25b3da95965cd3b9c6414230be889",
+                "86c18f95e99da27865e094754e0dc7688278773227c90644c8e2e0a046a9eb9a",
+                "e5e860e749e4f1e70185005bfaab88c51928db8f4a11066040c269e3302b5628",
+            ),
+            (
+                &second,
+                "0xdF8f95345cb52D49752a7E0a64DC23F8cD6E5386",
+                "a9b248d318d88c56d0077d1df6c9cb1bbf33204024fc5f3af5ad90e902e2de9a",
+                "5cb05439ca86879129ff1c93698153bb902fdb97bb99b336f04a7996e5b74250",
+                "907033599b873993145ea9209ddc5f511e9ed8ad7c295f7b7b973412daec10fc",
+            ),
+        ];
+        for (i, (wallet, address, public_key, encryption_key, signature)) in
+            expected.into_iter().enumerate()
+        {
+            assert_eq!(wallet.index() as usize, i);
+            assert_eq!(wallet.address(), address, "address, index {i}");
+            assert_eq!(
+                digest(&wallet.public_key()),
+                public_key,
+                "public key, index {i}"
+            );
+            assert_eq!(
+                digest(&wallet.encryption_public_key()),
+                encryption_key,
+                "encryption key, index {i}"
+            );
+            // Signing is deterministic (FIPS 204 with an all-zero rnd).
+            assert_eq!(
+                digest(&wallet.sign(b"known answer")),
+                signature,
+                "signature, index {i}"
+            );
+        }
+    }
 }
