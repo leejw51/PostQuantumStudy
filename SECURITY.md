@@ -27,7 +27,8 @@ server's identity.
 | Streamable HTTP | `pq-mcp http` | **Plaintext.** Loopback bind by default, `Host` and `Origin` checked, optional bearer token. Do not expose it. |
 | stdio | `pq-mcp stdio` | **Plaintext** on a local pipe. See A3. |
 
-The web UI's backend talks to the browser over plain loopback HTTP as well.
+The web UI's backend talks to the browser over plain HTTP as well: loopback
+when `pq-web` is run directly, every interface under `make start`.
 
 ## Assumptions, and how each one cracks
 
@@ -48,7 +49,7 @@ The web UI's backend talks to the browser over plain loopback HTTP as well.
 
 Each demo plays the attacker against the real handshake and record code. Run them with
 `pq-cli crack` (through the `crack_run` tool, in-process server), `pq-cli crack --live -t pq`
-(against a running `pq-mcp pq` listener), or the web UI's Crack menu.
+(against a running `pq-mcp pq` listener), or the web console's "Break the assumptions" page.
 
 | Demo | Attack | Expected observation |
 |------|--------|----------------------|
@@ -131,18 +132,25 @@ secret-dependent branch was introduced.
 - Run directly, `pq-web` binds to loopback and refuses requests whose `Host` is not a
   loopback name (DNS rebinding) or whose `Origin` is another site (a foreign
   page calling the API). Tested in `web/tests/api.rs`.
-- It has no login. Any local user or process that can reach the port can use
-  every tool, including `wallet_export_mnemonic`: the mnemonic then crosses
-  plaintext loopback HTTP into the browser page.
+- It has no login, on purpose: it is an internal research tool. Anyone who can
+  reach the port can use every tool, including `wallet_export_mnemonic`: the
+  mnemonic then crosses plaintext HTTP into the browser page. In the page,
+  delete needs a second press and the exported mnemonic is masked, which
+  guards against slips, not against people.
 - It starts its own `pq-mcp serve`, whose HTTP listener has no bearer token
-  (loopback only, Host and Origin checked by the MCP server).
+  unless `PQ_MCP_TOKEN` is set (the backend then presents the same token).
+  Host and Origin are checked by the MCP server.
+- The page's own self-test (`?autotest=1`) creates and deletes wallets. It
+  runs only when the backend was started with `--autotest-report`, which
+  `make web-autotest` does on a throwaway data directory.
 - Browser to backend is plain HTTP. Only the backend-to-server hop can be
   post-quantum, when the `pq` transport is selected.
-- The page loads three script files from its own origin only (three.js,
-  Motion, `viz.js`); nothing is fetched from the network. Documents are
+- All scripts come from its own origin (the WASM loader, `viz.js`, vendored
+  three.js in two files, Motion); nothing is fetched from the network. Documents are
   rendered from Markdown with all text escaped and links shown as text
   (`md.rs`, with an injection test).
-- The language choice is the only thing kept in `localStorage`.
+- Kept in `localStorage`: language, theme and menu layout (`pq-web.*`), and
+  the docs pages' language (`pq-arch.lang`). No secrets.
 - `POST /api/autotest` writes a file and exists for the headless browser test.
   It answers 404 unless `pq-web` was started with `--autotest-report`.
 
@@ -165,13 +173,22 @@ set, so any local process can call every tool.
 
 One real leak of the ABEL-002 kind was found here and fixed: with
 `PQ_MCP_LOG=trace` the MCP library logged whole messages, so an exported or
-imported mnemonic reached the log. The library is now held at info whatever
-`PQ_MCP_LOG` says.
+imported mnemonic reached the log. A first fix pinned the library at info but
+could be bypassed with a more specific setting (`rmcp::service=trace`); now
+every setting aimed at the library is dropped before the pin is applied, and
+the test tries four ways of asking.
+
+Tools that use a private key or reveal a secret (`wallet_export_mnemonic`,
+`sign_message`, `pq_sign`, `envelope_open`) are not annotated read-only, so an
+MCP host that auto-runs read-only tools will ask first. The export's
+`confirm=true` is an argument the caller supplies; it is a speed bump, not a
+human confirmation.
 
 ## Keys in memory
 
 Secrets are wiped when they go out of scope: traffic keys, the HKDF input and
-master secret, identity seeds, wallet entropy, the BIP-39 seed, the ML-DSA
+master secret, the ML-KEM shared secret and encapsulation randomness, identity
+seeds, wallet entropy, the BIP-39 seed, the ML-DSA
 seed, envelope shared secrets and keys, mnemonics held in memory, and the
 buffers used to read and write key files (`zeroize`). `ml-dsa`, `ml-kem`,
 `k256` and the dalek key types wipe themselves on drop. No secret type has
@@ -191,7 +208,10 @@ anything a tool returns to the model can be recorded and read later.
 
 - `wallet_export_mnemonic` and `wallet_import` are never offered to the model,
   and a call to them by name is refused.
-- Tools annotated destructive need a y/N from the user, unless `--yes`.
+- Every tool outside a short safe list (`pq_info`, `chain_note`,
+  `wallet_list`, `wallet_get`, the verify tools, `crack_run`) needs a y/N from
+  the user, unless `--yes`. Signing and opening an envelope are included:
+  their results would go to the provider.
 - A turn stops after 12 tool rounds.
 - API keys are read from the environment and sent only to their own provider.
 

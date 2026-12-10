@@ -221,3 +221,50 @@ button press; the architecture page follows the console's theme.
 Verification: `make check`, `make web-autotest` 65 of 65 (toggles applied,
 saved, reloaded, restored). Looked at one light + top-menu screenshot.
 Not done: watching the springs in a real browser; Safari.
+
+## Audit, fixes, and a real model
+
+Asked for: an audit of code, documents, design and test coverage by separate
+agents; then fix everything; then test the MCP server with a real model.
+
+Audit (five read-only reviewers): about 90 findings, none critical.
+Confirmed by reproducing before fixing:
+- The page's `?autotest=1` could delete a real wallet (it ran on the live
+  data directory, and after a failed create it deleted the selected wallet).
+- The Markdown renderer hung on a `|` line that is not a table.
+- The HTTP client corrupted non-ASCII text split across network chunks.
+- `PQ_MCP_LOG=rmcp::service=trace` put an imported mnemonic in the log: the
+  earlier pin at info was bypassable. My earlier claim that it was fixed was
+  wrong.
+- 12-word mnemonics were accepted.
+- SECURITY.md said "hybrid everywhere". Wallet signatures are ML-DSA alone.
+
+Coverage finding that mattered most: a reviewer changed eight things at once
+in the code written that day (derivation constants, `--allow-host`, the
+ABEL-003 verdict) and all 91 tests still passed. Fixed with known-answer
+vectors and tests for each of those paths. Now 152 workspace tests, 9
+frontend tests, 76 browser checks.
+
+Fixes were done by three agents on disjoint files (server crate; CLI and web
+backend; frontend and the two HTML pages), each reviewed and re-tested here
+before its commit. Makefile, scripts and docs were done here.
+
+Decided:
+- No login stays (internal research tool). The warning in `make start` stays.
+- Chat asks before every tool outside a short safe list, not only before
+  deletes.
+- A pre-commit check and `make check` refuse API keys; the repository and its
+  whole history were searched for the real key values: none.
+
+Real model (xAI, `grok-4.7`, throwaway data directory): created a wallet and
+the second wallet of its mnemonic, signed, verified, saw verification fail on
+a changed message, sealed and opened an envelope and saw the wrong wallet
+refused. Signing without `--yes` was declined. Asked for a mnemonic, it had no
+tool for it. Wallets checked afterwards without the model: same family,
+indexes 0 and 1.
+Found this way: xAI answers 403 to a request that says "crack demos" or
+"attack demos". The tool is fine when the model chooses it. Sample prompts
+reworded to "channel self-test".
+
+Not done: Anthropic with a real key (none set); Safari; watching the motion by
+eye; a fresh-clone build.

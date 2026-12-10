@@ -140,6 +140,7 @@ Server -> Client: ServerHello
   x25519_pk_s: 32 B
   mlkem_ct_s:  1088 B                   # encapsulated to mlkem_pk_c
   server_nonce: 32 B
+  server_pk:  1984 B                    # Ed25519 32 || ML-DSA-65 1952 (added, see section 13)
   server_sig: Ed25519 sig || ML-DSA-65 sig
               over "pq-mcp/server/v1" || transcript_hash
 
@@ -278,3 +279,14 @@ the downgrade/replay tests, or the docs.
 - Client auth is carried in the first encrypted record (ClientFinish), so the client's
   identity is not visible to a passive observer.
 - A6: rekey is by message count only, not by time.
+- ServerHello carries the server's hybrid public key (1984 bytes) and the transcript hash
+  covers it; the client compares it with its pin before using it.
+- Eight demos, not five: `reorder`, `canonical` (ABEL-001) and `oversize` (ABEL-004) were
+  added. The web page is called "Break the assumptions".
+- stdio does not answer -32700 to a line that is not JSON: the SDK skips the line. HTTP and
+  the PQ channel do answer it.
+- "No Debug on secrets" has one exception: the stored wallet record implements `Debug` by
+  hand and prints `<redacted>` for the mnemonic.
+- Transports are in `transports.rs` and the command line in `cli.rs`, not in `main.rs`.
+- The server program is also built as `pqmcp`, with `install`, `uninstall` and `guide`.
+- Wallets: one mnemonic gives many wallets by index; 12-word mnemonics are refused.

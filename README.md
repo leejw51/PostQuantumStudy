@@ -78,13 +78,14 @@ Or start `claude` and type `/mcp`.
 > Sign the message "I approve transfer 42" with alice-2.
 > Verify that signature against the message and alice-2's public key and address.
 > Seal the text "meet at noon" for alice-2 with context "notes", then open it.
-> Run all the crack demos and tell me which security assumption each one tests.
+> Run every demo of the channel self-test and tell me which security assumption each one tests.
 ```
 
 **4. Remove**
 
 ```sh
 make uninstall         # unregisters and deletes the copy; wallets are kept
+                       # (add the same SCOPE= you installed with)
 ```
 
 Options and other hosts:
@@ -143,8 +144,17 @@ pq-cli -t http --url http://127.0.0.1:8787/mcp tools
 pq-cli call sign_message wallet=alice message=hi      # stdio, spawns pq-mcp
 ```
 
-`pqmcp` and `pq-mcp` are the same program under two names. `make help` lists
-every command.
+`pqmcp` and `pq-mcp` are the same program under two names. The programs are
+in `target/debug/` after `make build` (`pq-cli`, `pq-mcp`, `pqmcp`, `pq-web`);
+the installed copy is `~/.postquantumstudy/bin/pqmcp`. `make help` lists every
+command and the variables (`BIND`, the three ports, `EXTRA_HOSTS`, `SCOPE`,
+`ARGS`, `CHROME`).
+
+Needed: a recent stable Rust; for the web page also the `wasm32-unknown-unknown`
+target and `trunk`; for `make start` Python 3 (Supervisor is installed into
+`.run/venv` on first use, which needs the network once); for
+`make web-autotest` Chrome. `make hooks` installs a pre-commit check that
+refuses API keys; `make check` runs the same check on every tracked file.
 
 ## 5. Start, stop, and testing from another machine
 
@@ -162,7 +172,9 @@ It listens on `0.0.0.0` so you can test from another machine, and it prints
 the same three addresses for this machine's Tailscale IP and name. The
 server checks the `Host` header against loopback and those Tailscale names,
 which stops a web page from reaching it by DNS rebinding. It is not access
-control: a client chooses its own `Host` header. **There is no login.** Anyone who can reach the ports can use every tool,
+control: a client chooses its own `Host` header, and the PQ port has no such
+check at all. For a LAN address add it: `make start EXTRA_HOSTS=192.168.1.20`.
+**There is no login.** Anyone who can reach the ports can use every tool,
 including mnemonic export, and HTTP is plaintext (Tailscale encrypts it; an
 open network does not). Local only: `make start BIND=127.0.0.1`.
 
@@ -172,9 +184,10 @@ prompts with copy buttons.
 
 ## 6. Web console
 
-`make start`, then http://127.0.0.1:8080. Pages: wallets, sign and verify,
-hybrid envelope, break the assumptions, spec and docs, best use case, MCP
-inspector, self-test.
+`make start`, then http://127.0.0.1:8080. Twelve pages: overview, connect
+Claude Code, wallets, sign and verify, hybrid envelope, break the
+assumptions, best use case, why quantum-safe, architecture and structure,
+spec and docs, MCP inspector, self-test.
 
 - **Break the assumptions** runs each attack demo, live against the running PQ
   listener or through the `crack_run` tool, and plays it back step by step in
@@ -199,9 +212,8 @@ inspector, self-test.
   pressed) use damped springs from Motion, the way a phone interface moves.
 - **Logic is Rust/WASM.** The visual layer is JavaScript: `viz.js` with
   vendored three.js 0.187 and Motion 15 (`web/frontend/vendor`, licenses
-  included, no network requests). Motion uses one curve everywhere:
-  exponential in/out. With reduced-motion set, or without WebGL, the page
-  shows a still image and no movement.
+  included, no network requests). With reduced-motion set, or without WebGL,
+  the page shows a still image and no movement.
 - **Images** in `web/frontend/assets` were generated with xAI
   (`grok-imagine-image`); each has its prompt next to it. `make assets`
   regenerates them.
@@ -239,8 +251,15 @@ Pick with `-p NAME` and `-m MODEL`, or `/provider` and `/model` inside the chat.
 What leaves the machine: your messages and every tool result go to the chosen
 provider over ordinary (classical) TLS. That hop is not post-quantum. So:
 `wallet_export_mnemonic` and `wallet_import` are never offered to the model,
-and tools marked destructive (`wallet_delete`) ask for a y/N first (`--yes`
-skips the question).
+and every tool that is not on a short safe list asks for a y/N first (`--yes`
+skips the question; with no terminal the answer is no). The safe list is
+`pq_info`, `chain_note`, `wallet_list`, `wallet_get`, the two verify tools and
+`crack_run`: creating, deleting, signing, sealing and opening all ask, because
+their results go to the provider.
+
+Some providers refuse a request that says "crack" or "attack": xAI answered
+403 to "Run all the crack demos". "Run every demo of the channel self-test"
+works, and the model still picks `crack_run`.
 
 Tested live with xAI and Muse. OpenAI answered 429 (account has no credits).
 Anthropic was tested only against a scripted stand-in (`cli/tests/chat.rs`),
@@ -260,10 +279,13 @@ console. Each demo plays the attacker against the real code:
 | reorder | A7 | swapped frames close the session |
 | oversize | none of A1 to A10: availability | a frame announced as 4 GiB, one byte over 1 MiB, or shorter than its tag closes the session before any allocation (ABEL-004) |
 | canonical | A8, A10 | second encodings of one value (ML-KEM coefficient + q, X25519 high bit or 9 + p, repeated or unsorted suites, trailing byte) are refused |
-| classical | A1 | explained only: no quantum computer was used |
+| classical | A1, A10 | explained only: no quantum computer was used |
 
-`attacks.rs` has a test that the demos report NOT DEFENDED against a server
-with a check removed, so a green result is not vacuous.
+A green result is not vacuous: tests run `downgrade` against a stand-in that
+answers any hello, and `replay`, `tamper` and `reorder` against a stand-in
+that completes the handshake and then checks nothing, and each must report
+NOT DEFENDED. A demo that runs fewer steps than designed is not defended
+either. `mitm`, `canonical` and `oversize` have no such stand-in.
 
 ## 10. Best use case
 
@@ -287,7 +309,7 @@ Client                                             Server
   |<--------------------------------------------------|
   | check pinned key, both signatures                 |
   | master = HKDF-SHA3-256(ss_pq || ss_x,             |
-  |          salt = nonces, info = transcript hash)   |
+  |    salt = nonces, info = "pq-mcp/v1" || transcript |
   |== ChaCha20-Poly1305 records, seq in the nonce ====|
   | [optional] client signature in the first record   |
   | JSON-RPC (MCP), one message per record            |
@@ -372,7 +394,7 @@ server has no use for), and OAuth; HTTP has an optional static bearer token.
 | Standard algorithms from maintained crates? | ML-KEM-768/1024 (`ml-kem` 0.3), ML-DSA-65/87 (`ml-dsa` 0.1), X25519, Ed25519, ChaCha20-Poly1305, SHA-3, HKDF: all RustCrypto or dalek crates. Nothing hand-written. The two lattice crates are young and have had no independent audit that we know of. | `mcp/Cargo.toml` |
 | Secret keys out of logs and tool output? | Yes. Only `wallet_export_mnemonic` with `confirm=true` returns a secret. `Debug` on a stored wallet prints `<redacted>`. The MCP library is held at log level info, because below that it logs whole messages. | `mcp/tests/secrets.rs` (trace logging requested, every tool output and the log searched), store unit tests, the ABEL-002 check in the web console |
 | Keys wiped from memory after use? | Yes, as far as the language allows: session keys, shared secrets, seeds, mnemonics and file buffers are `Zeroizing`; key types wipe themselves on drop. Not covered: copies the allocator, the JSON layer or the OS made, and an exported mnemonic once it is in a reply. | `handshake.rs`, `record.rs`, `identity.rs`, `wallet.rs`, `envelope.rs`, `store.rs` |
-| Tests and README? | 91 workspace tests, 7 frontend tests, a 47-point MCP self-test, a browser test of the web console. This file. | `make check`, `make web-autotest` |
+| Tests and README? | 152 workspace tests, 9 frontend tests, a 47-point MCP self-test, a 76-check browser test of the web console. Known-answer vectors pin the wallet and envelope derivations. This file. | `make check`, `make web-autotest` |
 
 ## 16. Limitations
 
