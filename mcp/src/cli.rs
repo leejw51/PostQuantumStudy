@@ -29,6 +29,11 @@ struct Cli {
     /// Restrict the server to these tools (repeatable). Default: all tools
     #[arg(long = "allow-tool", global = true)]
     allow_tools: Vec<String>,
+    /// Also answer HTTP requests addressed to this host name or IP
+    /// (repeatable). Loopback names are always accepted. Use with an
+    /// --http-addr that is not loopback, for testing from another machine
+    #[arg(long = "allow-host", global = true)]
+    allow_hosts: Vec<String>,
     /// For a listener started by another program: stop when stdin closes,
     /// which happens when that program exits, however it exits
     #[arg(long, global = true)]
@@ -154,6 +159,7 @@ pub async fn run() -> anyhow::Result<()> {
     let mut app = App::new(store.clone());
     app.page_size = cli.page_size.max(1);
     app.allowed_tools = (!cli.allow_tools.is_empty()).then_some(cli.allow_tools);
+    app.allowed_hosts = cli.allow_hosts;
 
     let ct = CancellationToken::new();
     tokio::spawn({

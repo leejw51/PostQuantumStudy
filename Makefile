@@ -14,34 +14,61 @@ uninstall: ## Unregister from Claude Code and delete the installed copy (wallets
 	@target/release/pqmcp uninstall --scope $(or $(SCOPE),local)
 
 RUN := .run
-WEB_ADDR ?= 127.0.0.1:8080
+# `make start` listens on every interface so it can be tested from another
+# machine (BIND=127.0.0.1 keeps it local). There is no login: whoever can
+# reach these ports can use every tool, including mnemonic export.
+BIND ?= 0.0.0.0
+WEB_PORT ?= 8080
+MCP_HTTP_PORT ?= 8787
+MCP_PQ_PORT ?= 8788
+WEB_ADDR ?= $(BIND):$(WEB_PORT)
+MCP_HTTP_ADDR ?= $(BIND):$(MCP_HTTP_PORT)
+MCP_PQ_ADDR ?= $(BIND):$(MCP_PQ_PORT)
+# Remote names this machine answers to: its Tailscale address and name, if
+# Tailscale is running, plus anything in EXTRA_HOSTS.
+TAILSCALE_IP := $(shell tailscale ip -4 2>/dev/null | head -1)
+TAILSCALE_NAME := $(shell tailscale status --json 2>/dev/null | python3 -c "import sys,json; print(json.load(sys.stdin)['Self']['DNSName'].rstrip('.'))" 2>/dev/null)
+REMOTE_HOSTS := $(if $(filter 127.0.0.1,$(BIND)),,$(TAILSCALE_IP) $(TAILSCALE_NAME) $(EXTRA_HOSTS))
+ALLOW_HOST_ARGS := $(foreach h,$(REMOTE_HOSTS),--allow-host $(h))
 
 # The web console runs under Supervisor (Python), installed on first use into
 # a private virtualenv in .run/venv so the system Python is not touched.
 SUPERVISOR := $(RUN)/venv/bin
-SUPERVISORCTL = WEB_ADDR=$(WEB_ADDR) $(SUPERVISOR)/supervisorctl -c supervisord.conf
+SUPERVISOR_ENV = WEB_ADDR=$(WEB_ADDR) MCP_HTTP_ADDR=$(MCP_HTTP_ADDR) MCP_PQ_ADDR=$(MCP_PQ_ADDR) ALLOW_HOST_ARGS="$(ALLOW_HOST_ARGS)"
+SUPERVISORCTL = $(SUPERVISOR_ENV) $(SUPERVISOR)/supervisorctl -c supervisord.conf
 
 $(SUPERVISOR)/supervisord:
 	@mkdir -p $(RUN)
 	python3 -m venv $(RUN)/venv
 	$(RUN)/venv/bin/pip install --quiet supervisor
 
-start: build web-build $(SUPERVISOR)/supervisord ## Start the web console in the background (http://127.0.0.1:8080, or WEB_ADDR=host:port)
+start: build web-build $(SUPERVISOR)/supervisord ## Start the MCP server and the web backend in the background, on 0.0.0.0 (BIND=127.0.0.1 for local only); prints local and Tailscale URLs
 	@if $(SUPERVISORCTL) pid >/dev/null 2>&1; then \
 	  $(SUPERVISORCTL) start pq-web >/dev/null; \
 	else \
-	  WEB_ADDR=$(WEB_ADDR) $(SUPERVISOR)/supervisord -c supervisord.conf; \
+	  $(SUPERVISOR_ENV) $(SUPERVISOR)/supervisord -c supervisord.conf; \
 	fi
 	@for i in 1 2 3 4 5 6 7 8 9 10; do \
 	  $(SUPERVISORCTL) status pq-web | grep -q RUNNING && break; sleep 0.5; \
 	done; \
 	if $(SUPERVISORCTL) status pq-web | grep -q RUNNING; then \
-	  echo "web console: http://$(WEB_ADDR)  (log: $(RUN)/web.log, stop with: make stop)"; \
+	  echo "this machine"; \
+	  echo "  web console : http://127.0.0.1:$(WEB_PORT)"; \
+	  echo "  MCP server  : http://127.0.0.1:$(MCP_HTTP_PORT)/mcp   (PQ channel: 127.0.0.1:$(MCP_PQ_PORT))"; \
+	  echo "  Claude Code : claude mcp add --transport http pqmcp-web http://127.0.0.1:$(MCP_HTTP_PORT)/mcp"; \
+	  for h in $(REMOTE_HOSTS); do \
+	    echo "remote, over Tailscale ($$h)"; \
+	    echo "  web console : http://$$h:$(WEB_PORT)"; \
+	    echo "  MCP server  : http://$$h:$(MCP_HTTP_PORT)/mcp   (PQ channel: $$h:$(MCP_PQ_PORT))"; \
+	    echo "  Claude Code : claude mcp add --transport http pqmcp-web http://$$h:$(MCP_HTTP_PORT)/mcp"; \
+	  done; \
+	  if [ "$(BIND)" != "127.0.0.1" ]; then echo "WARNING: listening on $(BIND) with no login. Anyone who can reach these ports can use the wallets. Local only: make start BIND=127.0.0.1"; fi; \
+	  echo "log: $(RUN)/web.log, stop everything with: make stop"; \
 	else \
 	  echo "failed to start:"; $(SUPERVISORCTL) status pq-web; tail -20 $(RUN)/web.log; exit 1; \
 	fi
 
-stop: ## Stop the server started by `make start` (and its supervisor)
+stop: ## Stop everything `make start` started: web backend, MCP server, supervisor
 	@if [ -x $(SUPERVISOR)/supervisorctl ] && $(SUPERVISORCTL) pid >/dev/null 2>&1; then \
 	  $(SUPERVISORCTL) stop pq-web; \
 	  $(SUPERVISORCTL) shutdown >/dev/null && echo "stopped"; \

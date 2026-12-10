@@ -37,8 +37,17 @@ pub async fn serve_stdio(app: Arc<App>) -> anyhow::Result<()> {
 /// and earlier; 2026-07-28 clients are served statelessly. `Host` must be a
 /// loopback name and a browser `Origin` must be local (DNS rebinding).
 pub fn http_router(app: Arc<App>, token: Option<String>, ct: CancellationToken) -> axum::Router {
+    let mut hosts: Vec<String> = ["localhost", "127.0.0.1", "::1"].map(String::from).into();
+    let mut origins: Vec<String> = ["http://localhost:*", "http://127.0.0.1:*", "http://[::1]:*"]
+        .map(String::from)
+        .into();
+    for host in &app.allowed_hosts {
+        hosts.push(host.clone());
+        origins.push(format!("http://{host}:*"));
+    }
     let config = StreamableHttpServerConfig::default()
-        .with_allowed_origins(["http://localhost:*", "http://127.0.0.1:*", "http://[::1]:*"])
+        .with_allowed_hosts(hosts)
+        .with_allowed_origins(origins)
         .with_cancellation_token(ct);
     let service: StreamableHttpService<PqServer, LocalSessionManager> = StreamableHttpService::new(
         move || Ok(PqServer::new(app.clone(), TransportKind::Http)),

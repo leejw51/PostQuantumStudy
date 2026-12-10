@@ -42,6 +42,18 @@ struct Cli {
     /// pq-mcp binary [default: next to this binary]
     #[arg(long)]
     server: Option<PathBuf>,
+    /// Also answer requests addressed to this host name or IP (repeatable),
+    /// for testing from another machine. Loopback is always accepted. There
+    /// is no login: whoever can reach the port can use every tool
+    #[arg(long = "allow-host")]
+    allow_hosts: Vec<String>,
+    /// Address of the MCP server's HTTP endpoint that this backend starts.
+    /// Port 0 picks a free one
+    #[arg(long, default_value = "127.0.0.1:0")]
+    mcp_http_addr: String,
+    /// Address of the MCP server's post-quantum channel
+    #[arg(long, default_value = "127.0.0.1:0")]
+    mcp_pq_addr: String,
     /// Testing only: accept the page's `?autotest=1` result on
     /// POST /api/autotest and write it to this file
     #[arg(long)]
@@ -67,6 +79,8 @@ struct AppState {
     pq_addr: String,
     fingerprint: String,
     autotest_report: Option<PathBuf>,
+    /// Host names accepted besides loopback.
+    allow_hosts: Vec<String>,
     /// Everything the server child has logged (capped), for the leak check.
     server_log: ServerLog,
     _backend: Backend,
@@ -116,6 +130,9 @@ impl AppState {
 fn start_mcp_server(
     bin: &PathBuf,
     data_dir: &PathBuf,
+    http_addr: &str,
+    pq_addr: &str,
+    allow_hosts: &[String],
 ) -> anyhow::Result<(Backend, String, String, String, ServerLog)> {
     let mut child = Command::new(bin)
         .arg("--data-dir")
@@ -123,13 +140,12 @@ fn start_mcp_server(
         // The child holds the read end of this pipe and stops when it
         // closes, so it cannot outlive this process even if we are killed.
         .arg("--exit-on-stdin-close")
-        .args([
-            "serve",
-            "--http-addr",
-            "127.0.0.1:0",
-            "--pq-addr",
-            "127.0.0.1:0",
-        ])
+        .args(
+            allow_hosts
+                .iter()
+                .flat_map(|h| ["--allow-host", h.as_str()]),
+        )
+        .args(["serve", "--http-addr", http_addr, "--pq-addr", pq_addr])
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -176,10 +192,13 @@ fn start_mcp_server(
             }
         }
     });
+    // When the server listens on every interface, this backend still reaches
+    // it over loopback.
+    let local = |addr: Option<String>| addr.unwrap_or_default().replace("0.0.0.0", "127.0.0.1");
     Ok((
         backend,
-        http.unwrap_or_default(),
-        pq.unwrap_or_default(),
+        local(http),
+        local(pq),
         fingerprint.unwrap_or_default(),
         log,
     ))
@@ -205,6 +224,12 @@ async fn status(State(state): State<Arc<AppState>>) -> Json<Value> {
             "pq": { "target": state.pq_addr, "post_quantum": true, "server_fingerprint": state.fingerprint },
         },
         "crack_demos": attacks::DEMOS,
+        // Copy-and-paste recipe to use this running server from Claude Code.
+        "claude_code": {
+            "connect": format!("claude mcp add --transport http pqmcp-web {}", state.http_url),
+            "remove": "claude mcp remove pqmcp-web",
+            "name": "pqmcp-web",
+        },
     }))
 }
 
@@ -598,15 +623,15 @@ async fn autotest_report(State(state): State<Arc<AppState>>, body: String) -> St
 /// The UI can read wallets and export mnemonics, so only this machine's own
 /// pages may call it: `Host` must be a loopback name (DNS rebinding) and a
 /// browser `Origin`, when present, must be this same host.
-async fn local_only(request: Request, next: Next) -> Response {
-    if is_local(request.headers()) {
+async fn local_only(State(state): State<Arc<AppState>>, request: Request, next: Next) -> Response {
+    if is_local(request.headers(), &state.allow_hosts) {
         next.run(request).await
     } else {
         (StatusCode::FORBIDDEN, "pq-web only serves local pages\n").into_response()
     }
 }
 
-fn is_local(headers: &axum::http::HeaderMap) -> bool {
+fn is_local(headers: &axum::http::HeaderMap, extra_hosts: &[String]) -> bool {
     let get = |name: header::HeaderName| {
         headers
             .get(name)
@@ -616,7 +641,8 @@ fn is_local(headers: &axum::http::HeaderMap) -> bool {
     let host = get(header::HOST);
     let hostname = host.rsplit_once(':').map_or(host, |(h, _)| h);
     let origin = get(header::ORIGIN);
-    matches!(hostname, "localhost" | "127.0.0.1" | "[::1]")
+    (matches!(hostname, "localhost" | "127.0.0.1" | "[::1]")
+        || extra_hosts.iter().any(|h| h == hostname))
         && (origin.is_empty() || origin == format!("http://{host}"))
 }
 
@@ -631,9 +657,9 @@ fn router(state: Arc<AppState>, dist: PathBuf) -> Router {
         .route("/api/crack", post(crack_live))
         .route("/api/advisory", post(advisory))
         .route("/api/autotest", post(autotest_report))
-        .with_state(state)
+        .with_state(state.clone())
         .fallback_service(files)
-        .layer(middleware::from_fn(local_only))
+        .layer(middleware::from_fn_with_state(state, local_only))
 }
 
 /// Ctrl-C or SIGTERM.
@@ -658,8 +684,13 @@ async fn main() -> anyhow::Result<()> {
     let data_dir = Store::resolve_dir(cli.data_dir).map_err(anyhow::Error::msg)?;
     Store::open(&data_dir).map_err(anyhow::Error::msg)?;
     let server_bin = cli.server.unwrap_or_else(pq_cli::sibling_server_binary);
-    let (backend, http_url, pq_addr, fingerprint, server_log) =
-        start_mcp_server(&server_bin, &data_dir)?;
+    let (backend, http_url, pq_addr, fingerprint, server_log) = start_mcp_server(
+        &server_bin,
+        &data_dir,
+        &cli.mcp_http_addr,
+        &cli.mcp_pq_addr,
+        &cli.allow_hosts,
+    )?;
     if !cli.dist.join("index.html").is_file() {
         eprintln!(
             "warning: {} has no index.html; build the frontend with `make web-build` (trunk). The API still works.",
@@ -673,6 +704,7 @@ async fn main() -> anyhow::Result<()> {
         pq_addr,
         fingerprint,
         autotest_report: cli.autotest_report,
+        allow_hosts: cli.allow_hosts.clone(),
         server_log,
         _backend: backend,
     });
