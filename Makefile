@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install uninstall start end mcp cli build test check fmt demo crack selftest serve web web-build web-autotest assets clean
+.PHONY: help install uninstall start stop end status mcp cli build test check fmt demo crack selftest serve web web-build web-autotest assets clean
 
 CHROME ?= /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
 
@@ -16,26 +16,47 @@ uninstall: ## Unregister from Claude Code and delete the installed copy (wallets
 RUN := .run
 WEB_ADDR ?= 127.0.0.1:8080
 
-start: build web-build ## Start the web console in the background (http://127.0.0.1:8080, or WEB_ADDR=host:port)
+# The web console runs under Supervisor (Python), installed on first use into
+# a private virtualenv in .run/venv so the system Python is not touched.
+SUPERVISOR := $(RUN)/venv/bin
+SUPERVISORCTL = WEB_ADDR=$(WEB_ADDR) $(SUPERVISOR)/supervisorctl -c supervisord.conf
+
+$(SUPERVISOR)/supervisord:
 	@mkdir -p $(RUN)
-	@if [ -f $(RUN)/web.pid ] && kill -0 "$$(cat $(RUN)/web.pid)" 2>/dev/null; then \
-	  echo "already running (pid $$(cat $(RUN)/web.pid)): http://$(WEB_ADDR)"; \
+	python3 -m venv $(RUN)/venv
+	$(RUN)/venv/bin/pip install --quiet supervisor
+
+start: build web-build $(SUPERVISOR)/supervisord ## Start the web console in the background (http://127.0.0.1:8080, or WEB_ADDR=host:port)
+	@if $(SUPERVISORCTL) pid >/dev/null 2>&1; then \
+	  $(SUPERVISORCTL) start pq-web >/dev/null; \
 	else \
-	  nohup target/debug/pq-web --addr $(WEB_ADDR) > $(RUN)/web.log 2>&1 & echo $$! > $(RUN)/web.pid; \
-	  sleep 1; \
-	  if kill -0 "$$(cat $(RUN)/web.pid)" 2>/dev/null; then \
-	    echo "web console: http://$(WEB_ADDR)  (log: $(RUN)/web.log, stop with: make end)"; \
-	  else \
-	    echo "failed to start:"; cat $(RUN)/web.log; rm -f $(RUN)/web.pid; exit 1; \
-	  fi; \
+	  WEB_ADDR=$(WEB_ADDR) $(SUPERVISOR)/supervisord -c supervisord.conf; \
+	fi
+	@for i in 1 2 3 4 5 6 7 8 9 10; do \
+	  $(SUPERVISORCTL) status pq-web | grep -q RUNNING && break; sleep 0.5; \
+	done; \
+	if $(SUPERVISORCTL) status pq-web | grep -q RUNNING; then \
+	  echo "web console: http://$(WEB_ADDR)  (log: $(RUN)/web.log, stop with: make stop)"; \
+	else \
+	  echo "failed to start:"; $(SUPERVISORCTL) status pq-web; tail -20 $(RUN)/web.log; exit 1; \
 	fi
 
-end: ## Stop the web console started by `make start`
-	@if [ -f $(RUN)/web.pid ] && kill -0 "$$(cat $(RUN)/web.pid)" 2>/dev/null; then \
-	  kill "$$(cat $(RUN)/web.pid)" && echo "stopped (pid $$(cat $(RUN)/web.pid))"; \
+stop: ## Stop the server started by `make start` (and its supervisor)
+	@if [ -x $(SUPERVISOR)/supervisorctl ] && $(SUPERVISORCTL) pid >/dev/null 2>&1; then \
+	  $(SUPERVISORCTL) stop pq-web; \
+	  $(SUPERVISORCTL) shutdown >/dev/null && echo "stopped"; \
 	else \
 	  echo "not running"; \
-	fi; rm -f $(RUN)/web.pid
+	fi
+
+end: stop ## Same as `make stop`
+
+status: ## Is the web console running?
+	@if [ -x $(SUPERVISOR)/supervisorctl ] && $(SUPERVISORCTL) pid >/dev/null 2>&1; then \
+	  $(SUPERVISORCTL) status pq-web; \
+	else \
+	  echo "not running"; \
+	fi
 
 mcp: build ## Run the MCP server: HTTP on 127.0.0.1:8787/mcp, PQ channel on 127.0.0.1:8788
 	cargo run -q -p pq-mcp -- serve
