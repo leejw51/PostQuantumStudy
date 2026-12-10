@@ -206,10 +206,15 @@ impl Chat {
             .ok()
             .filter(|u| !u.trim().is_empty())
             .unwrap_or_else(|| provider.default_base_url().to_string());
-        let http = reqwest::Client::builder()
-            .timeout(Duration::from_secs(300))
-            .build()
-            .map_err(|e| e.to_string())?;
+        let builder = reqwest::Client::builder().timeout(Duration::from_secs(300));
+        // An API on this machine (a test double, a local gateway) is reached
+        // directly; the environment's proxy is for the real providers.
+        let builder = if crate::client::is_local_url(&base_url) {
+            builder.no_proxy()
+        } else {
+            builder
+        };
+        let http = builder.build().map_err(|e| e.to_string())?;
         Ok(Chat {
             provider,
             model: model.unwrap_or_else(|| provider.default_model().to_string()),
