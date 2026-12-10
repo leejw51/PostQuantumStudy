@@ -24,7 +24,18 @@ thread_local! {
     static REPORTS: RefCell<Vec<Value>> = const { RefCell::new(Vec::new()) };
     /// The wallets last listed by the server.
     static WALLETS: RefCell<Vec<Value>> = const { RefCell::new(Vec::new()) };
+    /// The wallet whose Delete button was pressed once and is waiting for the
+    /// confirming press: (address, arming number, time armed in ms).
+    static ARMED: RefCell<Option<(String, u32, f64)>> = const { RefCell::new(None) };
+    /// Counts armings, so an old timeout does not disarm a newer one.
+    static ARMINGS: Cell<u32> = const { Cell::new(0) };
 }
+
+/// How long a Delete button stays armed, in milliseconds.
+const CONFIRM_MS: i32 = 4000;
+/// A second press sooner than this after the first is taken for a double
+/// click, not for a confirmation.
+const DOUBLE_CLICK_MS: f64 = 500.0;
 
 const LANG_KEY: &str = "pq-web.lang";
 /// Look-and-feel choices kept in local storage: (name, storage key, values).
@@ -94,10 +105,33 @@ fn t(key: &str) -> &'static str {
 
 /// `t` with `{0}`, `{1}`, ... filled in.
 fn tf(key: &str, args: &[&str]) -> String {
-    let mut out = t(key).to_string();
-    for (i, arg) in args.iter().enumerate() {
-        out = out.replace(&format!("{{{i}}}"), arg);
+    fill(t(key), args)
+}
+
+/// Fill `{0}`, `{1}`, ... in one pass over the template, so text inside an
+/// argument (even `{1}`) is never taken for a placeholder.
+fn fill(template: &str, args: &[&str]) -> String {
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(open) = rest.find('{') {
+        out.push_str(&rest[..open]);
+        let after = &rest[open + 1..];
+        let hole = after.find('}').and_then(|close| {
+            let index: usize = after[..close].parse().ok()?;
+            Some((*args.get(index)?, close))
+        });
+        match hole {
+            Some((arg, close)) => {
+                out.push_str(arg);
+                rest = &after[close + 1..];
+            }
+            None => {
+                out.push('{');
+                rest = after;
+            }
+        }
     }
+    out.push_str(rest);
     out
 }
 
@@ -109,10 +143,25 @@ fn document() -> Document {
         .expect("a browser document")
 }
 
+/// The element with this id. If the page has none, a detached element is
+/// returned: writing to it does nothing, which is better than stopping the
+/// whole page over one missing node.
 fn el(id: &str) -> Element {
-    document()
-        .get_element_by_id(id)
-        .unwrap_or_else(|| panic!("missing element #{id}"))
+    let doc = document();
+    doc.get_element_by_id(id)
+        .or_else(|| doc.create_element("div").ok())
+        .or_else(|| doc.document_element())
+        .expect("a browser document has a root element")
+}
+
+/// Every element matching `selector`.
+fn all(selector: &str) -> Vec<Element> {
+    let Ok(nodes) = document().query_selector_all(selector) else {
+        return Vec::new();
+    };
+    (0..nodes.length())
+        .filter_map(|i| nodes.get(i)?.dyn_into::<Element>().ok())
+        .collect()
 }
 
 /// Value of an input, textarea or select.
@@ -263,7 +312,7 @@ async fn rpc(method: &str, params: Value) -> Result<Value, String> {
             "{} {}",
             reply["error"]["code"]
                 .as_i64()
-                .map(|c| format!("JSON-RPC error {c}:"))
+                .map(|c| tf("rpc.error", &[&c.to_string()]))
                 .unwrap_or_default(),
             s(&reply["error"]["message"])
         ))
@@ -333,6 +382,10 @@ fn apply_language() {
         let _ = e.set_attribute("title", t(&key));
         let _ = e.set_attribute("aria-label", t(&key));
     });
+    each("[data-i18n-aria]", &|e, _| {
+        let key = e.get_attribute("data-i18n-aria").unwrap_or_default();
+        let _ = e.set_attribute("aria-label", t(&key));
+    });
     each("[data-i18n-ph]", &|e, _| {
         let key = e.get_attribute("data-i18n-ph").unwrap_or_default();
         let _ = e.set_attribute("placeholder", t(&key));
@@ -340,6 +393,7 @@ fn apply_language() {
     if let Some(root) = doc.document_element() {
         let _ = root.set_attribute("lang", i18n::LANGS[LANG.get()].0);
     }
+    doc.set_title(t("app.title"));
     set_val("lang", i18n::LANGS[LANG.get()].0);
     update_protection();
 }
@@ -384,6 +438,7 @@ fn viz_mode() -> String {
         .unwrap_or_else(|| "none".into())
 }
 
+/// Steps the 3D scene has really drawn so far (none without WebGL).
 fn viz_steps_played() -> f64 {
     viz()
         .and_then(|v| js_sys::Reflect::get(&v, &"state".into()).ok())
@@ -486,21 +541,24 @@ fn play_reports(from: usize, only_step: Option<usize>) {
                 } else {
                     let step = i as usize + offset;
                     mark(Some(step));
-                    let st = &all_steps[step.min(all_steps.len().saturating_sub(1))];
+                    let st = all_steps.get(step).unwrap_or(&Value::Null);
                     set_text(
                         "viz-caption",
                         &format!("{title} · {} → {}", s(&st["attempt"]), s(&st["observed"])),
                     );
                 }
             });
-            let before = viz_steps_played();
+            // `play` resolves to whether this run was still the current one
+            // when it ended. Without the visual layer there is nothing to wait
+            // for and nothing that could have been superseded.
             let promise = viz_call("play", &[payload, on_step.as_ref().clone()]);
-            if let Some(Ok(promise)) = promise.map(|p| p.dyn_into::<js_sys::Promise>()) {
-                let _ = JsFuture::from(promise).await;
-            }
+            let still_current = match promise.map(|p| p.dyn_into::<js_sys::Promise>()) {
+                Some(Ok(promise)) => JsFuture::from(promise).await.ok().and_then(|v| v.as_bool()),
+                _ => None,
+            };
             drop(on_step);
             // A newer run took over: stop feeding the old one.
-            if viz_steps_played() < before + steps.len() as f64 && viz().is_some() {
+            if still_current == Some(false) {
                 return;
             }
         }
@@ -510,19 +568,19 @@ fn play_reports(from: usize, only_step: Option<usize>) {
 // ------------------------------------------------------------------ pages --
 
 fn show_page(name: &str) {
-    let pages = document().query_selector_all(".page").expect("pages");
-    for i in 0..pages.length() {
-        if let Some(page) = pages.get(i).and_then(|n| n.dyn_into::<Element>().ok()) {
-            let _ = page
-                .class_list()
-                .toggle_with_force("active", page.id() == format!("page-{name}"));
-        }
+    for page in all(".page") {
+        let _ = page
+            .class_list()
+            .toggle_with_force("active", page.id() == format!("page-{name}"));
     }
-    let buttons = document().query_selector_all("nav button").expect("nav");
-    for i in 0..buttons.length() {
-        if let Some(b) = buttons.get(i).and_then(|n| n.dyn_into::<Element>().ok()) {
-            let on = b.get_attribute("data-arg").as_deref() == Some(name);
-            let _ = b.class_list().toggle_with_force("active", on);
+    for b in all("nav button") {
+        let on = b.get_attribute("data-arg").as_deref() == Some(name);
+        let _ = b.class_list().toggle_with_force("active", on);
+        // Tell assistive technology which menu item is the current page.
+        if on {
+            let _ = b.set_attribute("aria-current", "page");
+        } else {
+            let _ = b.remove_attribute("aria-current");
         }
     }
     if name == "crack" {
@@ -564,10 +622,9 @@ fn reload_visible_frame() {
     }
 }
 
-/// Copy the text of element `id`; the button that asked says so for a moment.
-async fn copy(id: &str) {
-    let text = el(id).text_content().unwrap_or_default();
-    let copied = match viz_call("copy", &[JsValue::from_str(&text)]) {
+/// Put `text` on the clipboard; false when the browser would not.
+async fn copy_text(text: &str) -> bool {
+    match viz_call("copy", &[JsValue::from_str(text)]) {
         Some(value) => match value.dyn_into::<js_sys::Promise>() {
             Ok(promise) => {
                 JsFuture::from(promise).await.ok().and_then(|v| v.as_bool()) == Some(true)
@@ -575,15 +632,25 @@ async fn copy(id: &str) {
             Err(_) => false,
         },
         None => false,
-    };
-    let selector = format!("[data-action=copy][data-arg='{id}']");
-    if let Ok(Some(button)) = document().query_selector(&selector) {
+    }
+}
+
+/// Copy `text`; the button found by `selector` says so for a moment.
+async fn copy_with_feedback(text: &str, selector: &str) {
+    let copied = copy_text(text).await;
+    if let Ok(Some(button)) = document().query_selector(selector) {
         button.set_text_content(Some(t(if copied { "copied" } else { "copy.fail" })));
         let _ = button.class_list().toggle_with_force("done", copied);
         let _ = sleep(1600).await;
         button.set_text_content(Some(t("copy")));
         let _ = button.class_list().remove_1("done");
     }
+}
+
+/// Copy the text of element `id`; the button that asked says so for a moment.
+async fn copy(id: &str) {
+    let text = el(id).text_content().unwrap_or_default();
+    copy_with_feedback(&text, &format!("[data-action=copy][data-arg='{id}']")).await;
 }
 
 fn update_protection() {
@@ -650,9 +717,58 @@ async fn load_status() {
                 &format!("claude mcp add --transport http {name} http://{host}:{port}/mcp"),
             );
             set_text("connect-remove", &format!("claude mcp remove {name}"));
+            // Opened from another machine: the MCP port must be reachable too.
+            let local = matches!(host.as_str(), "127.0.0.1" | "localhost" | "::1" | "[::1]");
+            let note = el("connect-remote");
+            if local {
+                let _ = note.set_attribute("hidden", "");
+                note.set_text_content(None);
+            } else {
+                let _ = note.remove_attribute("hidden");
+                note.set_text_content(Some(&tf("k.remote", &[&port])));
+            }
         }
         Err(e) => set_text("status", &e),
     }
+}
+
+/// `2026-12-10 14:03` in the browser's time zone for an ISO timestamp; the
+/// input itself when it is not a date.
+fn local_time(iso: &str) -> String {
+    let date = js_sys::Date::new(&JsValue::from_str(iso));
+    if date.get_time().is_nan() {
+        return iso.to_string();
+    }
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}",
+        date.get_full_year(),
+        date.get_month() + 1,
+        date.get_date(),
+        date.get_hours(),
+        date.get_minutes()
+    )
+}
+
+/// An address as two pieces, so the stylesheet can shorten the first and
+/// always keep the last six characters: `0x12ab…` + `c0ffee`.
+fn address_html(address: &str) -> String {
+    let cut = address.char_indices().rev().nth(5).map_or(0, |(at, _)| at);
+    format!(
+        "<span class=mid><span class=h>{}</span><span class=t>{}</span></span>",
+        esc(&address[..cut]),
+        esc(&address[cut..])
+    )
+}
+
+/// The label of a listed wallet, or the address when it has none.
+fn wallet_name(address: &str) -> String {
+    WALLETS.with_borrow(|all| {
+        all.iter()
+            .find(|w| s(&w["address"]) == address)
+            .map(|w| s(&w["label"]).to_string())
+            .filter(|label| !label.is_empty())
+            .unwrap_or_else(|| address.to_string())
+    })
 }
 
 /// Reload the wallet table and the wallet selector.
@@ -660,24 +776,33 @@ async fn refresh_wallets(select: Option<&str>) -> Result<usize, String> {
     let listed = tool("wallet_list", json!({})).await?;
     let wallets = listed["wallets"].as_array().cloned().unwrap_or_default();
     let previous = select.map(str::to_string).unwrap_or_else(|| val("wallet"));
+    // The table is drawn again, so no Delete button stays armed.
+    ARMED.set(None);
     let mut rows = format!(
-        "<div class=table-scroll><table><tr><th>{}</th><th>{}</th><th>{}</th><th>{}</th><th></th></tr>",
+        "<div class='table-scroll wallets'><table><tr class=head><th>{}</th><th>{}</th><th>{}</th><th>{}</th><th>{}</th></tr>",
         esc(t("w.th.label")),
         esc(t("w.th.index")),
         esc(t("w.th.address")),
-        esc(t("w.th.created"))
+        esc(t("w.th.created")),
+        esc(t("w.th.actions"))
     );
     let mut options = String::new();
     for w in &wallets {
         let (label, address) = (esc(s(&w["label"])), esc(s(&w["address"])));
         let index = w["index"].as_u64().unwrap_or(0);
+        let created = s(&w["created_at"]);
         rows += &format!(
-            "<tr><td>{label}</td><td><span class=idx>{index}</span></td><td class=mono>{address}</td><td>{}</td><td>\
+            "<tr><td class=w-label title='{label}'>{label}</td>\
+             <td class=w-idx><span class=idx>{index}</span></td>\
+             <td class='w-addr mono' title='{address}'>{}</td>\
+             <td class=w-date title='{}'>{}</td><td class=w-actions>\
              <button class='btn small' data-action='wallet-select' data-arg='{address}'>{}</button>\
              <button class='btn small' data-action='wallet-derive' data-arg='{address}'>{}</button>\
              <button class='btn small' data-action='wallet-export' data-arg='{address}'>{}</button>\
              <button class='btn small danger' data-action='wallet-delete' data-arg='{address}'>{}</button></td></tr>",
-            esc(s(&w["created_at"])),
+            address_html(s(&w["address"])),
+            esc(created),
+            esc(&local_time(created)),
             esc(t("w.use")),
             esc(t("w.derive")),
             esc(t("w.export")),
@@ -698,6 +823,104 @@ async fn refresh_wallets(select: Option<&str>) -> Result<usize, String> {
     let count = wallets.len();
     WALLETS.set(wallets);
     Ok(count)
+}
+
+/// Scroll just far enough to show `e` (not at all when it is on screen).
+fn reveal(e: &Element) {
+    let options = js_sys::Object::new();
+    let _ = js_sys::Reflect::set(&options, &"block".into(), &"nearest".into());
+    let scrolled = js_sys::Reflect::get(e, &"scrollIntoView".into())
+        .ok()
+        .and_then(|f| f.dyn_into::<js_sys::Function>().ok())
+        .and_then(|f| f.call1(e, &options).ok());
+    if scrolled.is_none() {
+        e.scroll_into_view();
+    }
+}
+
+/// Hide or show the words of the exported mnemonic. The value of the field
+/// is the same either way; only what is drawn changes.
+fn mask_mnemonic(masked: bool) {
+    let _ = el("mnemonic")
+        .class_list()
+        .toggle_with_force("masked", masked);
+    let key = if masked { "w.show" } else { "w.hide" };
+    let toggle = el("mnemonic-toggle");
+    let _ = toggle.set_attribute("data-i18n", key);
+    let _ = toggle.set_attribute("aria-pressed", if masked { "false" } else { "true" });
+    toggle.set_text_content(Some(t(key)));
+}
+
+/// Put an exported mnemonic on the page, hidden until Show is pressed.
+fn show_mnemonic(words: &str) {
+    set_val("mnemonic", words);
+    mask_mnemonic(true);
+    let holder = el("mnemonic-box");
+    let _ = holder.remove_attribute("hidden");
+    reveal(&holder);
+}
+
+/// Take the exported mnemonic off the page.
+fn clear_mnemonic() {
+    set_val("mnemonic", "");
+    mask_mnemonic(true);
+    let _ = el("mnemonic-box").set_attribute("hidden", "");
+}
+
+/// Mark the Delete button of `address` as waiting for its confirming press
+/// (`None`: no button is waiting).
+fn show_armed(address: Option<&str>) {
+    for button in all("[data-action=wallet-delete]") {
+        let on = address.is_some() && button.get_attribute("data-arg").as_deref() == address;
+        let _ = button.class_list().toggle_with_force("armed", on);
+        button.set_text_content(Some(t(if on { "w.delete.confirm" } else { "w.delete" })));
+    }
+}
+
+/// First press of Delete: nothing is deleted. The button asks for a second
+/// press and goes back to normal after `CONFIRM_MS`.
+fn arm_delete(address: &str) {
+    let arming = ARMINGS.get().wrapping_add(1);
+    ARMINGS.set(arming);
+    ARMED.set(Some((address.to_string(), arming, js_sys::Date::now())));
+    show_armed(Some(address));
+    let message = el("wallet-msg");
+    message.set_class_name("res warn");
+    message.set_text_content(Some(&tf("w.delete.arm", &[&wallet_name(address)])));
+    spawn_local(async move {
+        let _ = sleep(CONFIRM_MS).await;
+        let still_mine = ARMED.with_borrow(|a| a.as_ref().is_some_and(|(_, n, _)| *n == arming));
+        if still_mine {
+            ARMED.set(None);
+            show_armed(None);
+            let message = el("wallet-msg");
+            if message.class_name() == "res warn" {
+                message.set_class_name("res");
+                message.set_text_content(None);
+            }
+        }
+    });
+}
+
+/// Is this press the confirming one? It must come while the button is armed,
+/// and not so fast that it is the second half of a double click.
+fn delete_confirmed(address: &str) -> bool {
+    ARMED.with_borrow(|a| {
+        a.as_ref().is_some_and(|(armed, _, at)| {
+            armed == address && js_sys::Date::now() - at >= DOUBLE_CLICK_MS
+        })
+    })
+}
+
+async fn delete_wallet(address: &str) {
+    ARMED.set(None);
+    let outcome = tool("wallet_delete", json!({ "wallet": address })).await;
+    let _ = refresh_wallets(None).await;
+    clear_mnemonic();
+    match outcome {
+        Ok(v) => result("wallet-msg", true, &tf("w.deleted", &[s(&v["address"])])),
+        Err(e) => result("wallet-msg", false, &e),
+    }
 }
 
 fn need_wallet() -> Result<String, String> {
@@ -741,7 +964,11 @@ async fn sign() -> Result<String, String> {
     set_val("v-address", s(&signed["address"]));
     set_val("v-pubkey", s(&signed["public_key"]));
     set_val("v-signature", s(&signed["signature"]));
-    set_text("verify-msg", "");
+    // A new signature: the last verification result no longer applies.
+    let verified = el("verify-msg");
+    verified.set_class_name("res");
+    verified.set_text_content(None);
+    let _ = verified.remove_attribute("data-state");
     set_text(
         "sign-time",
         &tf(
@@ -758,8 +985,26 @@ async fn sign() -> Result<String, String> {
     ))
 }
 
-/// Returns (valid, description).
-async fn verify() -> Result<(bool, String), String> {
+/// What `verify_message` said: `valid` is the overall answer, `state` names
+/// the reason (`valid`, `signature-invalid` or `address-mismatch`).
+struct Verified {
+    valid: bool,
+    state: &'static str,
+    text: String,
+}
+
+/// Show a verification outcome in `#verify-msg`. Its `data-state` tells
+/// "the signature is invalid" apart from "the check could not be made".
+fn show_verified(outcome: Result<Verified, String>) {
+    let (state, ok, text) = match outcome {
+        Ok(v) => (v.state, v.valid, v.text),
+        Err(e) => ("error", false, e),
+    };
+    result("verify-msg", ok, &text);
+    let _ = el("verify-msg").set_attribute("data-state", state);
+}
+
+async fn verify() -> Result<Verified, String> {
     let v = tool(
         "verify_message",
         json!({
@@ -777,10 +1022,18 @@ async fn verify() -> Result<(bool, String), String> {
         &[
             t(if sig { "s.valid" } else { "s.invalid" }),
             t(if addr { "s.match" } else { "s.nomatch" }),
-            v["derived_address"].as_str().unwrap_or("n/a"),
+            v["derived_address"].as_str().unwrap_or(t("s.na")),
         ],
     );
-    Ok((v["valid"] == true, text))
+    Ok(Verified {
+        valid: v["valid"] == true,
+        state: match (sig, addr) {
+            (false, _) => "signature-invalid",
+            (true, false) => "address-mismatch",
+            (true, true) => "valid",
+        },
+        text,
+    })
 }
 
 fn flip_hex_digit(id: &str, at: usize) {
@@ -870,6 +1123,20 @@ async fn open() -> Result<String, String> {
     Ok(tf("e.opened", &[s(&opened["plaintext"])]))
 }
 
+/// The status of a step as a glyph, with the same in words for screen
+/// readers, so it is not carried by the colour of the bar alone.
+fn step_mark(class: &str) -> String {
+    let (glyph, words) = match class {
+        "ok" => ("✓", t("t.pass")),
+        "bad" => ("✗", t("t.fail")),
+        _ => ("i", t("c.step.info")),
+    };
+    format!(
+        "<span class=g aria-hidden=true>{glyph}</span><span class=vh>{}: </span>",
+        esc(words)
+    )
+}
+
 fn render_reports(reports: &[Value]) -> String {
     let mut html = String::new();
     for (index, r) in reports.iter().enumerate() {
@@ -888,7 +1155,7 @@ fn render_reports(reports: &[Value]) -> String {
             esc(verdict_text),
             esc(&assumptions.join(", ")),
             esc(s(&r["target"])),
-            r["elapsed_ms"],
+            r["elapsed_ms"].as_u64().unwrap_or(0),
             esc(t("c.attack")),
             esc(s(&r["attack"]))
         );
@@ -900,7 +1167,8 @@ fn render_reports(reports: &[Value]) -> String {
             };
             html += &format!(
                 "<li class={class} id='step-{index}-{step_index}'><button class=step data-action='viz-step' data-arg='{index}:{step_index}'>\
-                 <b>{}</b><span class=saw>→ {}</span></button></li>",
+                 {}<span class=sb><b>{}</b><span class=saw>→ {}</span></span></button></li>",
+                step_mark(class),
                 esc(s(&step["attempt"])),
                 esc(s(&step["observed"]))
             );
@@ -998,7 +1266,11 @@ async fn usecase() -> Result<(), String> {
         let class = if ok { "ok" } else { "bad" };
         let _ = list.insert_adjacent_html(
             "beforeend",
-            &format!("<li class={class}>{}</li>", esc(&text)),
+            &format!(
+                "<li class={class}>{}<span class=sb>{}</span></li>",
+                step_mark(class),
+                esc(&text)
+            ),
         );
     };
     let statement = val("uc-statement");
@@ -1200,19 +1472,32 @@ async fn handle(action: String, arg: String) {
             )
             .await
             {
-                Ok(v) => set_val("mnemonic", s(&v["mnemonic"])),
+                Ok(v) => {
+                    result("wallet-msg", true, &tf("w.exported", &[&wallet_name(&arg)]));
+                    show_mnemonic(s(&v["mnemonic"]));
+                }
                 Err(e) => result("wallet-msg", false, &e),
             }
         }
+        "mnemonic-toggle" => mask_mnemonic(!el("mnemonic").class_list().contains("masked")),
+        "mnemonic-copy" => {
+            copy_with_feedback(&val("mnemonic"), "[data-action=mnemonic-copy]").await;
+        }
+        "mnemonic-clear" => {
+            clear_mnemonic();
+            result("wallet-msg", true, t("w.cleared"));
+        }
+        // The Delete button: the first press only arms it, the second deletes.
         "wallet-delete" => {
-            let outcome = tool("wallet_delete", json!({ "wallet": arg })).await;
-            let _ = refresh_wallets(None).await;
-            set_val("mnemonic", "");
-            match outcome {
-                Ok(v) => result("wallet-msg", true, &tf("w.deleted", &[s(&v["address"])])),
-                Err(e) => result("wallet-msg", false, &e),
+            if delete_confirmed(&arg) {
+                delete_wallet(&arg).await;
+            } else {
+                arm_delete(&arg);
             }
         }
+        // Deletes at once. No button carries this action: it exists for the
+        // page's self-check, which cleans up the wallets it made.
+        "wallet-delete-now" => delete_wallet(&arg).await,
         "wallet-import" => {
             let label = val("import-label");
             let mut args = json!({ "mnemonic": val("import-mnemonic") });
@@ -1229,21 +1514,14 @@ async fn handle(action: String, arg: String) {
             }
         }
         "sign" => report!("sign-msg", sign()),
-        "verify" => match verify().await {
-            Ok((ok, text)) => result("verify-msg", ok, &text),
-            Err(e) => result("verify-msg", false, &e),
-        },
+        "verify" => show_verified(verify().await),
         "tamper-message" => {
             set_val("v-message", &format!("{}!", val("v-message")));
-            if let Ok((ok, text)) = verify().await {
-                result("verify-msg", ok, &text);
-            }
+            show_verified(verify().await);
         }
         "tamper-signature" => {
             flip_hex_digit("v-signature", 200);
-            if let Ok((ok, text)) = verify().await {
-                result("verify-msg", ok, &text);
-            }
+            show_verified(verify().await);
         }
         "seal" => report!("envelope-msg", seal()),
         "seal-second" => report!("envelope-msg", use_second_wallet()),
@@ -1270,18 +1548,24 @@ async fn handle(action: String, arg: String) {
             Err(e) => result("wallet-msg", false, &e),
         },
         "open" => report!("envelope-msg", open()),
-        "crack" => match crack(&arg).await {
-            Ok((ok, summary)) => result("crack-summary", ok, &summary),
-            Err(e) => result("crack-summary", false, &e),
-        },
-        "advisory" => match advisory().await {
-            Ok((ok, summary)) => result("crack-summary", ok, &summary),
-            Err(e) => result("crack-summary", false, &e),
-        },
+        "crack" | "advisory" => {
+            // The demo buttons sit below the results: bring the picture, and
+            // the results under it, back into view.
+            reveal(&el("stage"));
+            let outcome = if action == "crack" {
+                crack(&arg).await
+            } else {
+                advisory().await
+            };
+            match outcome {
+                Ok((ok, summary)) => result("crack-summary", ok, &summary),
+                Err(e) => result("crack-summary", false, &e),
+            }
+        }
         "viz-step" => {
             if let Some((report, step)) = arg.split_once(':') {
                 if let (Ok(report), Ok(step)) = (report.parse(), step.parse()) {
-                    el("stage").scroll_into_view();
+                    reveal(&el("stage"));
                     play_reports(report, Some(step));
                 }
             }
@@ -1293,8 +1577,14 @@ async fn handle(action: String, arg: String) {
         }
         "usecase" => {
             if let Err(e) = usecase().await {
-                let _ = el("usecase-steps")
-                    .insert_adjacent_html("beforeend", &format!("<li class=bad>{}</li>", esc(&e)));
+                let _ = el("usecase-steps").insert_adjacent_html(
+                    "beforeend",
+                    &format!(
+                        "<li class=bad>{}<span class=sb>{}</span></li>",
+                        step_mark("bad"),
+                        esc(&e)
+                    ),
+                );
             }
         }
         "list" => {
@@ -1368,12 +1658,22 @@ async fn autotest() {
     };
 
     // Language: what was detected, then each language applied and saved.
-    let detected = i18n::LANGS[LANG.get()].0;
+    // The page must be in one of the three languages, the selector must
+    // agree with <html lang>, and a valid ?lang= must have been obeyed.
+    let detected = document()
+        .document_element()
+        .and_then(|e| e.get_attribute("lang"))
+        .unwrap_or_default();
+    let known = |code: &str| i18n::LANGS.iter().any(|(id, _)| *id == code);
+    let asked = query_param("lang").filter(|code| known(code));
     check(
         "language at start",
-        true,
+        known(&detected)
+            && val("lang") == detected
+            && asked.as_deref().is_none_or(|code| code == detected),
         format!(
-            "{detected} (?lang={:?}, browser={:?})",
+            "<html lang={detected:?}>, selector {:?} (?lang={:?}, browser={:?})",
+            val("lang"),
             query_param("lang"),
             web_sys::window().and_then(|w| w.navigator().language())
         ),
@@ -1453,18 +1753,38 @@ async fn autotest() {
             passed("verify-msg"),
             text("verify-msg"),
         );
+        // "Rejected" must mean the server said the signature is invalid, not
+        // that the call failed or that an old result was still on screen.
+        let state = || {
+            el("verify-msg")
+                .get_attribute("data-state")
+                .unwrap_or_default()
+        };
+        let says_invalid =
+            || state() == "signature-invalid" && text("verify-msg").contains(crate::t("s.invalid"));
         handle("tamper-message".into(), String::new()).await;
         check(
             &format!("{t}: tampered message rejected"),
-            !passed("verify-msg"),
-            text("verify-msg"),
+            !passed("verify-msg") && says_invalid(),
+            format!("state {:?}: {}", state(), text("verify-msg")),
         );
         handle("sign".into(), String::new()).await;
+        check(
+            &format!("{t}: signing again clears the last verification"),
+            el("verify-msg").class_name() == "res"
+                && state().is_empty()
+                && text("verify-msg").is_empty(),
+            format!(
+                "class {:?}, state {:?}",
+                el("verify-msg").class_name(),
+                state()
+            ),
+        );
         handle("tamper-signature".into(), String::new()).await;
         check(
             &format!("{t}: tampered signature rejected"),
-            !passed("verify-msg"),
-            text("verify-msg"),
+            !passed("verify-msg") && says_invalid(),
+            format!("state {:?}: {}", state(), text("verify-msg")),
         );
 
         set_val("e-recipient", "");
@@ -1497,9 +1817,11 @@ async fn autotest() {
         // The first wallet's key must not open it.
         set_val("e-recipient", "");
         handle("open".into(), String::new()).await;
+        // It must be refused because the key is wrong (the server's
+        // "envelope authentication failed"), not for any other reason.
         check(
             &format!("{t}: the first wallet cannot open it"),
-            !passed("envelope-msg"),
+            !passed("envelope-msg") && text("envelope-msg").contains("authentication failed"),
             text("envelope-msg"),
         );
         // "Next wallet" on the first wallet gives index 2 (0 and 1 exist).
@@ -1514,9 +1836,28 @@ async fn autotest() {
             passed("wallet-msg") && has_index_2,
             text("wallet-msg"),
         );
-        for extra in [second, third] {
-            handle("wallet-delete".into(), extra).await;
-        }
+        // The Delete button: one press only arms it, a second one deletes.
+        let listed = |address: &str| {
+            WALLETS.with_borrow(|all| all.iter().any(|w| s(&w["address"]) == address))
+        };
+        let armed = || count("[data-action=wallet-delete].armed");
+        handle("wallet-delete".into(), second.clone()).await;
+        let (after_one, armed_after_one) = (listed(&second), armed());
+        // A second press at once is a double click: still nothing deleted.
+        handle("wallet-delete".into(), second.clone()).await;
+        let after_double = listed(&second);
+        let _ = sleep(DOUBLE_CLICK_MS as i32 + 100).await;
+        handle("wallet-delete".into(), second.clone()).await;
+        check(
+            &format!("{t}: delete needs a confirming second press"),
+            after_one && armed_after_one == 1 && after_double && !listed(&second) && armed() == 0,
+            format!(
+                "after one press: listed {after_one}, {armed_after_one} armed; after a double click: listed {after_double}; after confirming: listed {}",
+                listed(&second)
+            ),
+        );
+        // Clean up without the confirmation, through the self-check's action.
+        handle("wallet-delete-now".into(), third).await;
         set_val("wallet", &address);
 
         handle("usecase".into(), String::new()).await;
@@ -1528,12 +1869,25 @@ async fn autotest() {
         );
 
         handle("wallet-export".into(), address.clone()).await;
+        let masked = || el("mnemonic").class_list().contains("masked");
+        let shown = || !el("mnemonic-box").has_attribute("hidden");
         check(
             &format!("{t}: export mnemonic"),
-            val("mnemonic").split(' ').count() == 24,
-            "24 words".into(),
+            val("mnemonic").split(' ').count() == 24 && masked() && shown(),
+            format!("24 words, hidden behind Show: {}", masked()),
         );
-        handle("wallet-delete".into(), address).await;
+        handle("mnemonic-toggle".into(), String::new()).await;
+        let revealed = !masked();
+        handle("mnemonic-clear".into(), String::new()).await;
+        check(
+            &format!("{t}: exported mnemonic can be shown and cleared"),
+            revealed && val("mnemonic").is_empty() && masked() && !shown(),
+            format!(
+                "shown by the toggle: {revealed}; cleared: {}",
+                val("mnemonic").is_empty()
+            ),
+        );
+        handle("wallet-delete-now".into(), address).await;
         check(
             &format!("{t}: delete wallet"),
             passed("wallet-msg") && val("wallet").is_empty(),
@@ -1598,17 +1952,35 @@ async fn autotest() {
             && count("#crack-reports li.bad") == 0,
         format!("{}: {}", text("crack-summary"), ids.join(", ")),
     );
-    for _ in 0..40 {
-        if viz_steps_played() > before {
-            break;
+    // Three outcomes, each named: the scene drew steps (WebGL), the still
+    // image stood in for it (no WebGL), or the visual layer never loaded.
+    let mode = viz_mode();
+    if mode == "webgl" {
+        for _ in 0..40 {
+            if viz_steps_played() > before {
+                break;
+            }
+            let _ = sleep(100).await;
         }
-        let _ = sleep(100).await;
     }
-    check(
-        "demo steps are animated",
-        viz_steps_played() > before || viz_mode() == "none",
-        format!("{} step animations started", viz_steps_played() - before),
-    );
+    let drawn = viz_steps_played() - before;
+    match mode.as_str() {
+        "webgl" => check(
+            "demo steps are animated in the WebGL scene",
+            drawn > 0.0,
+            format!("{drawn} steps drawn"),
+        ),
+        "static" => check(
+            "demo steps are NOT animated: static fallback (no WebGL in this browser)",
+            drawn == 0.0 && el("stage").class_list().contains("static"),
+            format!("{drawn} steps drawn; the still image is shown instead"),
+        ),
+        other => check(
+            "demo steps: the visual layer (viz.js) is loaded",
+            false,
+            format!("mode {other:?}, nothing can be animated"),
+        ),
+    }
 
     handle("doc".into(), "security".into()).await;
     let body = el("doc-body").inner_html();
@@ -1801,7 +2173,58 @@ async fn autotest() {
     )));
 }
 
+/// Marks a button as working for as long as this value lives. Dropping it,
+/// on any way out of the handler, makes the button usable again. The button
+/// is not `disabled`, which would take the keyboard focus away from it:
+/// presses are ignored while `aria-busy` is set.
+struct Busy(Element);
+
+impl Busy {
+    fn mark(button: Element) -> Self {
+        let _ = button.set_attribute("aria-busy", "true");
+        let _ = button.set_attribute("aria-disabled", "true");
+        Busy(button)
+    }
+
+    fn clear(button: &Element) {
+        let _ = button.remove_attribute("aria-busy");
+        let _ = button.remove_attribute("aria-disabled");
+    }
+}
+
+impl Drop for Busy {
+    fn drop(&mut self) {
+        Busy::clear(&self.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fill;
+
+    #[test]
+    fn placeholders_are_filled_in_one_pass() {
+        assert_eq!(fill("{0} over {1}", &["a", "b"]), "a over b");
+        assert_eq!(fill("{1} then {0}", &["a", "b"]), "b then a");
+        // Text of an argument is never read as a placeholder.
+        assert_eq!(fill("{0} and {1}", &["{1}", "x"]), "{1} and x");
+        assert_eq!(fill("{0}{0}", &["{0}"]), "{0}{0}");
+        // Unknown or malformed holes are left as they are.
+        assert_eq!(fill("{2} {x} { {0}", &["a"]), "{2} {x} { a");
+        assert_eq!(fill("no holes", &["a"]), "no holes");
+        assert_eq!(fill("한 {0} 글", &["가"]), "한 가 글");
+    }
+}
+
 fn main() {
+    // A panic in WebAssembly aborts without unwinding, so no destructor
+    // runs: free every button that was waiting, and say what happened.
+    std::panic::set_hook(Box::new(|info| {
+        web_sys::console::error_1(&JsValue::from_str(&format!("pq-web: {info}")));
+        for button in all("[aria-busy=true]") {
+            Busy::clear(&button);
+        }
+    }));
     // `?still=1`: no motion, for screenshots.
     if query_param("still").as_deref() == Some("1") {
         if let Some(root) = document().document_element() {
@@ -1819,12 +2242,15 @@ fn main() {
         let Ok(Some(button)) = target.closest("[data-action]") else {
             return;
         };
+        // Still working on the last press of this button.
+        if button.get_attribute("aria-busy").as_deref() == Some("true") {
+            return;
+        }
         let action = button.get_attribute("data-action").unwrap_or_default();
         let arg = button.get_attribute("data-arg").unwrap_or_default();
         spawn_local(async move {
-            let _ = button.set_attribute("disabled", "");
+            let _busy = Busy::mark(button);
             handle(action, arg).await;
-            let _ = button.remove_attribute("disabled");
         });
     });
     document()

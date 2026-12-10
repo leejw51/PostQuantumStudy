@@ -7,7 +7,8 @@
 
 import * as THREE from "./vendor/three.module.js";
 
-/** Exponential in/out easing, used for every tween on the page. */
+/** Exponential in/out easing: entrances and the tweens of the 3D scenes.
+ *  (Hover and colour feedback is quick ease-out, in the stylesheet.) */
 export function expoInOut(t) {
   if (t <= 0) return 0;
   if (t >= 1) return 1;
@@ -57,20 +58,36 @@ const SPRING = {
   bouncy: { type: "spring", stiffness: 520, damping: 16, mass: 1 },
 };
 
-function enter(elements, { y = 22, stagger = 0.045, duration = 0.6 } = {}) {
+/** End an element's entrance now and leave it fully visible. */
+function settle(el) {
+  const entry = el._entry;
+  if (!entry) return;
+  el._entry = null;
+  clearTimeout(entry.timer);
+  for (const animation of entry.animations) {
+    try { animation.stop(); } catch (_) { /* already over */ }
+  }
+  el.style.opacity = "";
+  el.style.transform = "";
+}
+
+/** Animate DOM elements in: a short rise and fade, so content is readable
+ *  almost at once. An entrance still running on an element is replaced. */
+function enter(elements, { y = 9, stagger = 0.025, duration = 0.3 } = {}) {
   const list = Array.from(elements || []);
   const m = motion();
   if (!list.length || reduced() || !m || !m.animate) return;
   list.forEach((el, i) => {
-    const delay = Math.min(i, 8) * stagger;
-    // Fade on the exponential curve; rise and grow on a spring.
-    m.animate(el, { opacity: [0, 1] }, { duration, delay, ease: expoInOut });
-    m.animate(el, { y: [y, 0], scale: [0.96, 1] }, { ...SPRING.smooth, delay });
+    settle(el);
+    const delay = Math.min(i, 5) * stagger;
+    // Fade on the exponential curve; rise on a spring.
+    const animations = [
+      m.animate(el, { opacity: [0, 1] }, { duration, delay, ease: expoInOut }),
+      m.animate(el, { y: [y, 0] }, { ...SPRING.smooth, delay }),
+    ];
     // Whatever happens to the animation, the content must end up visible.
-    setTimeout(() => {
-      el.style.opacity = "";
-      el.style.transform = "";
-    }, (Math.max(duration, 0.9) + delay) * 1000 + 150);
+    const timer = setTimeout(() => settle(el), (duration + delay) * 1000 + 500);
+    el._entry = { animations, timer };
   });
 }
 
@@ -84,7 +101,7 @@ const COLORS = {
 
 const state = {
   mode: "none", // "webgl" | "static" | "none"
-  played: 0, // steps animated so far (read by the page's self-check)
+  played: 0, // steps really drawn in the 3D scene (read by the page's self-check)
   run: 0, // increments on every play(), so an older run stops
 };
 
@@ -129,8 +146,20 @@ function lattice() {
   return group;
 }
 
+/** WebGL is gone (never started, or the context was lost): show the still
+ *  picture instead. Tweens that are under way find `three` empty and stop. */
+function toStatic(canvas) {
+  if (three && three.raf) cancelAnimationFrame(three.raf);
+  three = null;
+  state.mode = "static";
+  const stage = canvas && canvas.closest(".stage");
+  if (stage) stage.classList.add("static");
+}
+
 function init(canvas) {
-  if (three || !canvas) return state.mode;
+  // Once the still picture has taken over (no WebGL, or the context was
+  // lost) it stays: the stage is already marked static.
+  if (three || !canvas || state.mode === "static") return state.mode;
   try {
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -180,7 +209,8 @@ function init(canvas) {
     );
     scene.add(ring);
 
-    three = { renderer, scene, camera, grid, client, server, attacker, strands, packet, ring, pointer: { x: 0, y: 0 } };
+    const scene3d = { renderer, scene, camera, grid, client, server, attacker, strands, packet, ring, pointer: { x: 0, y: 0 }, raf: 0, onScreen: true };
+    three = scene3d;
 
     const resize = () => {
       const w = canvas.clientWidth || 600;
@@ -190,9 +220,16 @@ function init(canvas) {
       // Keep both end nodes in view on narrow screens.
       camera.position.z = w / h < 2.4 ? 7.4 * (2.4 / (w / h)) : 7.4;
       camera.updateProjectionMatrix();
+      // setSize clears the canvas. With motion off nothing else would draw
+      // it again, so draw once here.
+      renderer.render(scene, camera);
     };
     resize();
     new ResizeObserver(resize).observe(canvas);
+    canvas.addEventListener("webglcontextlost", (event) => {
+      event.preventDefault();
+      toStatic(canvas);
+    });
 
     // Interactive: the scene leans toward the pointer.
     canvas.addEventListener("pointermove", (e) => {
@@ -207,7 +244,12 @@ function init(canvas) {
 
     const still = reduced();
     let last = performance.now();
+    // The loop runs only while the stage can be seen: not on another page of
+    // the console, not scrolled away, not in a hidden tab.
+    const canRun = () => three === scene3d && scene3d.onScreen && !document.hidden;
     const frame = (now) => {
+      scene3d.raf = 0;
+      if (three !== scene3d) return;
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
       if (!still) {
@@ -217,19 +259,31 @@ function init(canvas) {
         server.rotation.y -= dt * 0.35;
         attacker.rotation.y += dt * 0.9;
       }
-      scene.rotation.y += (three.pointer.x * 0.22 - scene.rotation.y) * 0.06;
-      scene.rotation.x += (three.pointer.y * 0.1 - scene.rotation.x) * 0.06;
+      scene.rotation.y += (scene3d.pointer.x * 0.22 - scene.rotation.y) * 0.06;
+      scene.rotation.x += (scene3d.pointer.y * 0.1 - scene.rotation.x) * 0.06;
       renderer.render(scene, camera);
-      if (!still) requestAnimationFrame(frame);
+      if (!still && canRun()) scene3d.raf = requestAnimationFrame(frame);
     };
-    requestAnimationFrame(frame);
-    if (still) three.redraw = () => renderer.render(scene, camera);
+    // Start the loop again (a tween moved something, or the stage came back).
+    scene3d.wake = () => {
+      if (scene3d.raf || !canRun()) return;
+      last = performance.now();
+      scene3d.raf = requestAnimationFrame(frame);
+    };
+    if ("IntersectionObserver" in window) {
+      new IntersectionObserver((entries) => {
+        scene3d.onScreen = entries[entries.length - 1].isIntersecting;
+        scene3d.wake();
+      }).observe(canvas);
+    }
+    document.addEventListener("visibilitychange", () => scene3d.wake());
+    scene3d.wake();
+    if (still) scene3d.redraw = () => renderer.render(scene, camera);
     state.mode = "webgl";
   } catch (error) {
     // No WebGL (or it failed to start): the page shows a still image instead.
     console.warn("3D view unavailable:", error);
-    three = null;
-    state.mode = "static";
+    toStatic(canvas);
   }
   return state.mode;
 }
@@ -238,9 +292,10 @@ const lerp = (a, b, t) => a + (b - a) * t;
 
 /** Animate one step of a demo: `{ ok, executed, toClient }`. */
 async function playStep(step, run) {
-  state.played += 1;
   if (!three) return;
-  const { packet, ring, attacker, server, client } = three;
+  // Counted only when there is a scene to draw it in.
+  state.played += 1;
+  const { packet, ring, attacker, server, client, camera } = three;
   const target = step.toClient ? client : server;
   const from = attacker.position.clone();
   const to = target.position.clone();
@@ -263,7 +318,7 @@ async function playStep(step, run) {
     return;
   }
   ring.position.copy(to);
-  ring.lookAt(three.camera.position);
+  ring.lookAt(camera.position);
   ring.material.color.setHex(step.ok ? COLORS.mint : COLORS.red);
   await tween(0.6, (t) => {
     ring.material.opacity = Math.sin(t * Math.PI) * 0.95;
@@ -279,36 +334,45 @@ async function playStep(step, run) {
   });
   packet.material.opacity = 0;
   ring.material.opacity = 0;
-  if (three.redraw) three.redraw();
+  if (three && three.redraw) three.redraw();
 }
 
 /**
  * Play a report: `{ executed, steps: [{ ok, toClient }] }`. `onStep(i)` is
  * called as each step starts so the page can highlight its row.
+ *
+ * Resolves to whether this run was still the current one when it ended:
+ * `false` means a newer `play()` took over, and the caller must not go on
+ * to its next report.
  */
 async function play(report, onStep) {
   const run = ++state.run;
+  const current = () => run === state.run;
   const steps = (report && report.steps) || [];
   if (three) {
     const attacker = three.attacker;
     const from = attacker.scale.x;
+    if (three.wake) three.wake();
     await tween(0.6, (t) => attacker.scale.setScalar(lerp(from, 1, t)));
   }
   for (let i = 0; i < steps.length; i++) {
-    if (run !== state.run) return;
+    if (!current()) return false;
     if (onStep) onStep(i);
     await playStep({ ...steps[i], executed: !!report.executed }, run);
   }
-  if (run !== state.run) return;
+  if (!current()) return false;
   if (onStep) onStep(-1);
   if (three) {
-    await tween(0.6, (t) => three.attacker.scale.setScalar(lerp(1, 0.001, t)));
-    if (three.redraw) three.redraw();
+    const attacker = three.attacker;
+    await tween(0.6, (t) => attacker.scale.setScalar(lerp(1, 0.001, t)));
+    if (three && three.redraw) three.redraw();
   }
+  return current();
 }
 
 // ---------------------------------------------------------------- chrome --
-// Motion for the page itself. All of it uses the same expo in/out curve.
+// Motion for the page itself: springs for things that travel, expo in/out
+// for entrances.
 
 /** Copy text; works on plain-HTTP pages too, where navigator.clipboard is absent. */
 async function copy(text) {
@@ -354,11 +418,68 @@ function moveIndicator(animate = true) {
   pill._anim = m.animate(pill, to, SPRING.snappy);
 }
 
+/** The menu when it scrolls sideways (on a phone, or along the top): which
+ *  edges have more to show. The stylesheet fades those edges. */
+function navFade() {
+  const navs = document.querySelector(".navs");
+  if (!navs) return;
+  const max = navs.scrollWidth - navs.clientWidth;
+  const edges = [];
+  if (max > 1 && navs.scrollLeft > 2) edges.push("l");
+  if (max > 1 && navs.scrollLeft < max - 2) edges.push("r");
+  if (edges.length) navs.dataset.fade = edges.join(" ");
+  else delete navs.dataset.fade;
+}
+
+/** Bring the active menu item into view. Only the menu itself is scrolled,
+ *  never the page. */
+function revealActive(smooth = true) {
+  const navs = document.querySelector(".navs");
+  const active = navs && navs.querySelector("button.active");
+  if (!active || navs.scrollWidth <= navs.clientWidth + 1) return navFade();
+  const left = Math.max(0, active.offsetLeft - (navs.clientWidth - active.offsetWidth) / 2);
+  if (navs.scrollTo) navs.scrollTo({ left, behavior: smooth && !reduced() ? "smooth" : "auto" });
+  else navs.scrollLeft = left;
+  navFade();
+}
+
+/** Embedded documents (same origin) are as tall as their content, so the
+ *  frame never scrolls inside the page. Until a height has been measured,
+ *  and if it never can be, the frame keeps the height the stylesheet gives it
+ *  and scrolls on its own. */
+function fitFrame(frame) {
+  if (frame._fit) { frame._fit.disconnect(); frame._fit = null; }
+  let doc = null;
+  try { doc = frame.contentDocument; } catch (_) { return; }
+  const main = doc && doc.querySelector("main");
+  // Not one of our documents in embedded form (or still about:blank).
+  if (!main || !doc.documentElement.hasAttribute("data-embed")) return;
+  const fit = () => {
+    const height = Math.ceil(main.getBoundingClientRect().height);
+    if (height < 80) return; // its page is not shown now: keep the last size
+    const border = frame.offsetHeight - frame.clientHeight;
+    frame.style.height = `${height + border}px`;
+    frame.style.minHeight = "0";
+    doc.documentElement.style.overflowY = "hidden";
+  };
+  fit();
+  if ("ResizeObserver" in window) {
+    frame._fit = new ResizeObserver(fit);
+    frame._fit.observe(main);
+  }
+}
+function fitFrames() {
+  for (const frame of document.querySelectorAll("iframe.doc-frame")) {
+    frame.addEventListener("load", () => fitFrame(frame));
+    fitFrame(frame);
+  }
+}
+
 /** Buttons give under the finger and spring back. */
 function pressFeedback() {
   const m = motion();
   if (!m || !m.animate) return;
-  const target = (event) => event.target.closest && event.target.closest(".btn, .demo, .icon-btn, .rail button, .doc-card, .chip");
+  const target = (event) => event.target.closest && event.target.closest(".btn, .demo, .icon-btn, .rail button");
   document.addEventListener("pointerdown", (event) => {
     const el = target(event);
     if (!el || reduced()) return;
@@ -432,9 +553,15 @@ function ambient(canvas) {
     at = 0;
     tween(1.6, (t) => { at = t; });
   };
-  let last = performance.now();
+  // This canvas covers the whole window, so it is drawn sparingly: every
+  // frame only while it turns to a new attitude (1.6 s after a page change),
+  // about 20 times a second while it drifts, and not at all in a hidden tab.
+  const IDLE_MS = 50;
+  let last = performance.now(), queued = false, lost = false;
   const frame = (now) => {
-    const dt = Math.min(0.05, (now - last) / 1000);
+    queued = false;
+    if (lost || document.hidden) return;
+    const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
     if (at < 1) {
       group.rotation.x = lerp(from.x, to.x, at);
@@ -444,29 +571,60 @@ function ambient(canvas) {
       group.rotation.y += dt * 0.03;
       group.rotation.x += dt * 0.012;
     }
-    if (!document.hidden) renderer.render(scene, camera);
-    requestAnimationFrame(frame);
+    renderer.render(scene, camera);
+    schedule();
   };
-  requestAnimationFrame(frame);
-  state.ambientTurn = turn;
+  const schedule = () => {
+    if (queued || lost || document.hidden) return;
+    queued = true;
+    if (at < 1) requestAnimationFrame(frame);
+    else setTimeout(() => requestAnimationFrame(frame), IDLE_MS);
+  };
+  document.addEventListener("visibilitychange", () => {
+    last = performance.now();
+    schedule();
+  });
+  canvas.addEventListener("webglcontextlost", (event) => {
+    event.preventDefault();
+    lost = true;
+    canvas.style.display = "none";
+    state.ambient = "none";
+  });
+  schedule();
+  state.ambientTurn = () => {
+    turn();
+    // The idle wait may be pending: the turn itself runs at full rate.
+    if (!queued && !lost && !document.hidden) { queued = true; requestAnimationFrame(frame); }
+  };
   return "webgl";
 }
 
 function chrome() {
   state.ambient = ambient(document.getElementById("ambient"));
   moveIndicator(false);
+  revealActive(false);
+  fitFrames();
   countUp();
   // Follow page changes made by the Rust side (it toggles `active`).
   const navs = document.querySelector(".navs");
   if (navs) {
+    let shown = document.querySelector(".page.active");
     new MutationObserver(() => {
       moveIndicator(true);
-      if (state.ambientTurn) state.ambientTurn();
+      revealActive(true);
       const page = document.querySelector(".page.active");
+      // Several buttons change class for one page change: act on it once.
+      if (page === shown) return;
+      shown = page;
+      if (state.ambientTurn) state.ambientTurn();
       if (page) countUp(page);
     }).observe(navs, { attributes: true, attributeFilter: ["class"], subtree: true });
+    navs.addEventListener("scroll", navFade, { passive: true });
   }
-  window.addEventListener("resize", () => moveIndicator(false));
+  window.addEventListener("resize", () => {
+    moveIndicator(false);
+    revealActive(false);
+  });
   pressFeedback();
   // Theme and layout are attributes on <html>, set by the Rust side.
   new MutationObserver((changes) => {
@@ -477,8 +635,11 @@ function chrome() {
         // The menu has a new shape: place the pill, then let the page settle in.
         const pill = document.querySelector(".navs .ind");
         if (pill) pill._placed = false;
-        requestAnimationFrame(() => moveIndicator(false));
-        enter(document.querySelectorAll(".navs button"), { y: 10, stagger: 0.02, duration: 0.4 });
+        requestAnimationFrame(() => {
+          moveIndicator(false);
+          revealActive(false);
+        });
+        enter(document.querySelectorAll(".navs button"), { y: 6, stagger: 0.012, duration: 0.25 });
       }
     }
   }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-layout"] });
