@@ -207,3 +207,17 @@ Verification: `make check` (91 workspace tests, 7 frontend), `make
 web-autotest` 62 of 62.
 Not done: Safari; a fresh-clone build; sign and verify through Claude Code
 itself; native review of Korean and Cantonese text.
+
+## Evening: themes, layout switch, spring motion
+
+Asked for: light/dark toggle, vertical/horizontal toggle, both saved locally;
+menu and page motion like a phone (springs, damping).
+
+Done: both toggles (state on `<html>`, saved in local storage, handled in
+Rust); colours moved to variables with a light set; the menu becomes a dock
+along the top; Motion springs for the menu highlight, page entrance and
+button press; the architecture page follows the console's theme.
+
+Verification: `make check`, `make web-autotest` 65 of 65 (toggles applied,
+saved, reloaded, restored). Looked at one light + top-menu screenshot.
+Not done: watching the springs in a real browser; Safari.

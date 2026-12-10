@@ -256,6 +256,12 @@ inspector, self-test.
   languages, then English. `zh-HK`, `zh-MO` and `yue` map to Cantonese.
   Text the server produces (demo steps, tool output, the documents) stays
   English. The Korean and Cantonese text was not reviewed by a native speaker.
+- **Look and feel:** a light/dark switch and a switch that puts the menu at
+  the side or along the top, both in the top bar. Both choices are saved in
+  `localStorage` (`pq-web.theme`, `pq-web.layout`), like the language.
+- **Motion:** fades and long tweens use one exponential in/out curve. Things
+  that move under the hand (the menu highlight, pages arriving, buttons being
+  pressed) use damped springs from Motion, the way a phone interface moves.
 - **Logic is Rust/WASM.** The visual layer is JavaScript: `viz.js` with
   vendored three.js 0.187 and Motion 15 (`web/frontend/vendor`, licenses
   included, no network requests). Motion uses one curve everywhere:

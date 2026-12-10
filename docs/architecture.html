@@ -14,12 +14,18 @@
     --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Apple SD Gothic Neo", "Noto Sans KR", "PingFang HK", "Noto Sans HK", sans-serif;
     --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   }
+  /* Light: the system's choice, unless the page was told a theme (?theme=). */
   @media (prefers-color-scheme: light) {
-    :root {
+    :root:not([data-theme="dark"]) {
       --bg: #F6F8FA; --panel: #FFFFFF; --well: #F0F3F6; --raised: #E8EDF2;
       --line: #D5DCE4; --line2: #B9C4D0; --text: #0F1720; --soft: #33414F; --muted: #5C6B7A;
       --mint: #0F766E; --blue: #2952CC; --amber: #A16207; --red: #B91C1C;
     }
+  }
+  :root[data-theme="light"] {
+      --bg: #F6F8FA; --panel: #FFFFFF; --well: #F0F3F6; --raised: #E8EDF2;
+      --line: #D5DCE4; --line2: #B9C4D0; --text: #0F1720; --soft: #33414F; --muted: #5C6B7A;
+      --mint: #0F766E; --blue: #2952CC; --amber: #A16207; --red: #B91C1C;
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.6 var(--sans); }
@@ -38,7 +44,8 @@
     padding: 6px 14px; border-radius: 999px; transition: background .35s var(--ease), color .35s var(--ease);
   }
   .seg button[aria-pressed=true], .tabs button[aria-selected=true] { background: var(--mint); color: #06221F; font-weight: 600; }
-  @media (prefers-color-scheme: light) { .seg button[aria-pressed=true], .tabs button[aria-selected=true] { color: #fff; } }
+  @media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) .seg button[aria-pressed=true], :root:not([data-theme="dark"]) .tabs button[aria-selected=true] { color: #fff; } }
+  :root[data-theme="light"] .seg button[aria-pressed=true], :root[data-theme="light"] .tabs button[aria-selected=true] { color: #fff; }
   button:focus-visible, .node:focus-visible, .step:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 18px; }
   .scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 14px; background: var(--well); }
@@ -685,6 +692,9 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "ArrowLeft") document.getElementById("prev").click();
 });
 
+// The web console passes its theme along; on its own the page follows the system.
+const theme = new URLSearchParams(location.search).get("theme");
+if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
 lang = detectLang();
 applyLang();
 window.addEventListener("hashchange", () => {
