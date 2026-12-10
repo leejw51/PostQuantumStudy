@@ -284,3 +284,24 @@ eye; a fresh-clone build.
 - `make testgrok`, `make testclaude`, `make testai PROVIDER=...` run the
   scenario; they cost tokens and are not part of `make test`.
 - The chat reads `MYANTHROPIC_API_KEY` when `ANTHROPIC_API_KEY` is not set.
+
+## Re-audit, and what is left open
+
+Two re-audit reviewers checked the fixes. Every earlier finding but three was
+confirmed fixed; eleven deliberate breakages of the code were each caught by a
+test. Fixed from the re-audit: a span filter (`PQ_MCP_LOG='[serve_inner]=trace'`)
+still put a mnemonic in the log; the advisory check's clean-up could delete a
+user's wallet whose label began with `advisory-check-`; the guide called the
+envelope X25519.
+
+Left open, known:
+- `make start` while already running can, rarely, fail to restart (the wait
+  for the old supervisor to exit is too short). Run `make stop` first.
+- `http_proxy` in the shell breaks local HTTP calls and many tests.
+- A reply over 1 MiB on the PQ channel closes the session without an error
+  the client can read.
+- Opening the data directory restores owner-write on a read-only directory.
+- The secrets check misses some key shapes (AWS, GitHub, bare assignments).
+- Phone width: the transports table, the architecture diagram at tablet
+  width, and the icon-only top menu on touch devices.
+- A few stale lines in SECURITY.md and SPEC.md about loopback and five demos.
