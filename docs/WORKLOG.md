@@ -48,6 +48,9 @@ Short notes on what was done, what failed and what was decided. 2026-12-10.
 - Headless Chrome `--virtual-time-budget --dump-dom` never returned with the
   WASM page. The page now posts its autotest result to the backend, which
   accepts it only when started with `--autotest-report`.
+- Clean-clone check failed 17 end-to-end tests: the test helper looked up the
+  server binary before building it, which only works when an old build is
+  lying around. Fixed; the gates now pass on a fresh clone.
 - Commit plan: handshake and record layer landed in one commit instead of two.
 
 ## ABEL-001 audit (non-canonical encoding)
@@ -77,5 +80,7 @@ Constant-time handling was not touched: the new checks run on public values only
   end-to-end in `cli/tests`, 2 in `web/tests`).
 - `pq-cli selftest`: 47 of 47 over stdio, HTTP and PQ.
 - Web page in headless Chrome: 37 of 37 steps over all three transports.
-- Not done: clean-clone build on another machine, any browser other than Chrome,
+- Fresh `git clone` into an empty directory: fmt, clippy and all 79 tests pass
+  (same machine; the WASM frontend was not rebuilt there).
+- Not done: a build on another machine or OS, any browser other than Chrome,
   any external review.
