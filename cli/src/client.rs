@@ -236,9 +236,9 @@ impl McpClient {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         *events = Some(rx);
         *listener = Some(tokio::spawn(async move {
-            let mut buffer = String::new();
+            let mut buffer: Vec<u8> = Vec::new();
             while let Ok(Some(chunk)) = resp.chunk().await {
-                buffer.push_str(&String::from_utf8_lossy(&chunk).replace("\r\n", "\n"));
+                buffer.extend_from_slice(&chunk);
                 for message in drain_events(&mut buffer) {
                     if tx.send(message).is_err() {
                         return;
@@ -517,13 +517,13 @@ impl McpClient {
             };
         }
         // Server-sent events: one JSON-RPC message per event, the response last.
-        let mut buffer = String::new();
+        let mut buffer: Vec<u8> = Vec::new();
         loop {
             let chunk = resp.chunk().await.map_err(transport)?;
             let Some(chunk) = chunk else {
                 return Err(transport("event stream ended before the response"));
             };
-            buffer.push_str(&String::from_utf8_lossy(&chunk).replace("\r\n", "\n"));
+            buffer.extend_from_slice(&chunk);
             for incoming in drain_events(&mut buffer) {
                 if let Some(result) = self.dispatch(incoming, id).await? {
                     self.drain_event_stream();
@@ -630,10 +630,25 @@ impl McpClient {
 
 /// Take every complete server-sent event out of `buffer` and return the
 /// JSON-RPC messages they carry.
-fn drain_events(buffer: &mut String) -> Vec<Value> {
+/// Take every complete server-sent event out of `buffer` and parse its data.
+///
+/// The buffer holds raw bytes, and text is decoded one whole event at a
+/// time: a network chunk can end in the middle of a multi-byte character (or
+/// between `\r` and `\n`), so decoding chunk by chunk corrupts the text.
+fn drain_events(buffer: &mut Vec<u8>) -> Vec<Value> {
+    let find =
+        |haystack: &[u8], needle: &[u8]| haystack.windows(needle.len()).position(|w| w == needle);
     let mut out = Vec::new();
-    while let Some(end) = buffer.find("\n\n") {
-        let event: String = buffer.drain(..end + 2).collect();
+    loop {
+        // An event ends at a blank line, written with either line ending.
+        let end = match (find(buffer, b"\n\n"), find(buffer, b"\r\n\r\n")) {
+            (Some(a), Some(b)) if b < a => b + 4,
+            (Some(a), _) => a + 2,
+            (None, Some(b)) => b + 4,
+            (None, None) => break,
+        };
+        let bytes: Vec<u8> = buffer.drain(..end).collect();
+        let event = String::from_utf8_lossy(&bytes).replace("\r\n", "\n");
         let data: Vec<&str> = event
             .lines()
             .filter_map(|l| l.strip_prefix("data:"))
@@ -662,5 +677,34 @@ pub fn tool_outcome(raw: Value) -> ToolOutcome {
         structured: raw.get("structuredContent").cloned().unwrap_or(Value::Null),
         text,
         raw,
+    }
+}
+
+#[cfg(test)]
+mod sse_tests {
+    use super::drain_events;
+
+    /// Whatever the chunk boundaries, the text arrives intact.
+    #[test]
+    fn events_survive_any_chunking() {
+        let text = "한국어 양자내성 廣東話 ✓ ".repeat(40);
+        let message = serde_json::json!({ "jsonrpc": "2.0", "id": 7, "result": { "text": text } });
+        for ending in ["\n", "\r\n"] {
+            let wire = format!(
+                "event: message{ending}data: {message}{ending}{ending}: keep-alive{ending}{ending}"
+            );
+            let bytes = wire.as_bytes();
+            for size in [1, 2, 3, 5, 7, 64, bytes.len()] {
+                let mut buffer = Vec::new();
+                let mut got = Vec::new();
+                for chunk in bytes.chunks(size) {
+                    buffer.extend_from_slice(chunk);
+                    got.extend(drain_events(&mut buffer));
+                }
+                assert_eq!(got.len(), 1, "chunk size {size}, ending {ending:?}");
+                assert_eq!(got[0]["result"]["text"], text.as_str(), "chunk size {size}");
+                assert!(buffer.is_empty());
+            }
+        }
     }
 }
