@@ -227,6 +227,10 @@ async fn status(State(state): State<Arc<AppState>>) -> Json<Value> {
             "pq": { "target": state.pq_addr, "post_quantum": true, "server_fingerprint": state.fingerprint },
         },
         "crack_demos": attacks::DEMOS,
+        // True only when started with --autotest-report: the page's
+        // `?autotest=1` run creates and deletes wallets, so it must never
+        // run against a data directory someone uses.
+        "autotest": state.autotest_report.is_some(),
         // Copy-and-paste recipe to use this running server from Claude Code.
         "claude_code": {
             "connect": format!("claude mcp add --transport http pqmcp-web {}", state.http_url),

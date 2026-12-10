@@ -1434,6 +1434,11 @@ async fn autotest() {
             passed("wallet-msg"),
             text("wallet-msg"),
         );
+        if !passed("wallet-msg") {
+            // No wallet of our own: everything below would act on, and in
+            // the end delete, whichever wallet happens to be selected.
+            continue;
+        }
         let address = val("wallet");
 
         handle("sign".into(), String::new()).await;
@@ -1871,7 +1876,19 @@ fn main() {
         if let Some(doc) = query_param("doc") {
             handle("doc".into(), doc).await;
         }
-        if query_param("autotest").as_deref() == Some("1") {
+        // The self-test creates and deletes wallets. It runs only when the
+        // backend says it was started for that (`--autotest-report`, which
+        // `make web-autotest` does with a throwaway data directory).
+        let allowed =
+            matches!(fetch_json("/api/status", None).await, Ok(st) if st["autotest"] == true);
+        if query_param("autotest").as_deref() == Some("1") && !allowed {
+            let out = el("autotest");
+            let _ = out.remove_attribute("hidden");
+            out.set_text_content(Some(
+                "AUTOTEST REFUSED: this server was not started for testing (use make web-autotest)",
+            ));
+        }
+        if query_param("autotest").as_deref() == Some("1") && allowed {
             // The visual layer is a module and may still be loading.
             for _ in 0..30 {
                 if viz().is_some() {
