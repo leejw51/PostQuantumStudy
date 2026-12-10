@@ -7,6 +7,8 @@
 
 use std::{path::PathBuf, process::Stdio, time::Duration};
 
+use tokio::{sync::mpsc, time::Instant};
+
 use pq_mcp::channel::{
     self, ChannelConfig, HybridPublicKey, Identity, PqReader, PqWriter, ServerPin,
 };
@@ -19,6 +21,10 @@ use tokio::{
 
 pub const PROTOCOL_VERSION: &str = "2025-11-25";
 const TIMEOUT: Duration = Duration::from_secs(60);
+/// Responses nobody is waiting for that are kept (see `McpClient::unclaimed`).
+const MAX_UNCLAIMED: usize = 64;
+/// Complete messages the reader task may hold before the server has to wait.
+const INCOMING_QUEUE: usize = 256;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ClientError {
@@ -75,26 +81,176 @@ pub enum Endpoint {
     },
 }
 
+/// A background task that stops when its owner goes away. Without this a
+/// client dropped without `close()` (a cancelled request, an early return)
+/// leaves the task, and the connection it reads, running.
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// What the reader task of a stream transport hands over.
+enum Read {
+    Message(Value),
+    /// One unusable message; the stream itself is still in step.
+    Garbage(ClientError),
+    /// The stream ended or broke. Nothing follows.
+    Closed(ClientError),
+}
+
+/// Complete messages from a stream transport (stdio, PQ channel).
+///
+/// One task owns the read half and reads whole messages; callers wait on the
+/// queue. Waiting on a queue can be given up at any time (a timeout, a
+/// dropped future) without losing bytes, which reading a frame cannot: a
+/// read abandoned in the middle of a PQ frame leaves the rest of that frame
+/// to be taken for the next length prefix.
+struct Incoming {
+    queue: mpsc::Receiver<Read>,
+    _reader: AbortOnDrop,
+}
+
+impl Incoming {
+    /// Start the reader task. `reader` puts one item per message on the
+    /// queue and returns after `Closed`, or when the queue is gone.
+    fn spawn<F>(reader: impl FnOnce(mpsc::Sender<Read>) -> F) -> Self
+    where
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        let (tx, queue) = mpsc::channel(INCOMING_QUEUE);
+        Self {
+            queue,
+            _reader: AbortOnDrop(tokio::spawn(reader(tx))),
+        }
+    }
+}
+
+/// Reader of a child's stdout: one JSON-RPC message per line.
+async fn read_stdio(stdout: ChildStdout, queue: mpsc::Sender<Read>) {
+    let mut lines = BufReader::new(stdout).lines();
+    loop {
+        let item = match lines.next_line().await {
+            Ok(Some(line)) if line.trim().is_empty() => continue,
+            Ok(Some(line)) => match serde_json::from_str(&line) {
+                Ok(message) => Read::Message(message),
+                Err(e) => Read::Garbage(transport(format!(
+                    "server wrote a non-JSON line to stdout: {e}: {line}"
+                ))),
+            },
+            Ok(None) => Read::Closed(transport("server closed stdout")),
+            Err(e) => Read::Closed(transport(e)),
+        };
+        let last = matches!(item, Read::Closed(_));
+        if queue.send(item).await.is_err() || last {
+            return;
+        }
+    }
+}
+
+/// Reader of the PQ channel: one JSON-RPC message per frame. Any channel
+/// error is fatal (the record layer cannot resynchronize); a frame that
+/// decrypts but is not JSON is not.
+async fn read_pq(mut reader: PqReader<TcpStream>, queue: mpsc::Sender<Read>) {
+    loop {
+        let item = match reader.recv().await {
+            Ok(Some(frame)) => match serde_json::from_slice(&frame) {
+                Ok(message) => Read::Message(message),
+                Err(e) => Read::Garbage(transport(e)),
+            },
+            Ok(None) => Read::Closed(transport("server closed the channel")),
+            Err(e) => Read::Closed(transport(e)),
+        };
+        let last = matches!(item, Read::Closed(_));
+        if queue.send(item).await.is_err() || last {
+            return;
+        }
+    }
+}
+
+/// An HTTP session id. If the client is dropped without `close()`, the
+/// session is still ended (best effort), so the server does not keep it.
+struct HttpSession {
+    http: reqwest::Client,
+    url: String,
+    token: Option<String>,
+    id: Option<String>,
+}
+
+impl HttpSession {
+    fn delete(&mut self) -> Option<reqwest::RequestBuilder> {
+        let id = self.id.take()?;
+        let mut req = self
+            .http
+            .delete(self.url.as_str())
+            .header("Mcp-Session-Id", id);
+        if let Some(t) = self.token.as_deref() {
+            req = req.bearer_auth(t);
+        }
+        Some(req)
+    }
+}
+
+impl Drop for HttpSession {
+    fn drop(&mut self) {
+        // Drop cannot wait, so the DELETE runs as its own short task. Outside
+        // a runtime (or while it shuts down) there is nothing to run it on.
+        if let (Some(req), Ok(runtime)) = (self.delete(), tokio::runtime::Handle::try_current()) {
+            runtime.spawn(async move {
+                let _ = req.timeout(Duration::from_secs(5)).send().await;
+            });
+        }
+    }
+}
+
 enum Transport {
     Stdio {
         child: Child,
         stdin: ChildStdin,
-        stdout: tokio::io::Lines<BufReader<ChildStdout>>,
+        incoming: Incoming,
     },
     Http {
-        http: reqwest::Client,
-        url: String,
-        token: Option<String>,
-        session: Option<String>,
+        session: HttpSession,
         initialized: bool,
         /// Messages from the standalone GET event stream.
-        events: Option<tokio::sync::mpsc::UnboundedReceiver<Value>>,
-        listener: Option<tokio::task::JoinHandle<()>>,
+        events: Option<mpsc::UnboundedReceiver<Value>>,
+        /// Reads that stream; aborted when the client goes away.
+        listener: Option<AbortOnDrop>,
     },
     Pq {
-        reader: PqReader<TcpStream>,
         writer: PqWriter<TcpStream>,
+        incoming: Incoming,
     },
+}
+
+/// What kind of JSON-RPC message this is, from the client's side.
+enum Kind {
+    Notification,
+    /// The server asks the client something (only `ping` is supported).
+    ServerRequest,
+    /// A result or an error, answering some request (or none: id `null`).
+    Response,
+}
+
+fn kind(message: &Value) -> Kind {
+    match (message.get("method").is_some(), message.get("id")) {
+        (true, None) => Kind::Notification,
+        (true, Some(_)) => Kind::ServerRequest,
+        (false, _) => Kind::Response,
+    }
+}
+
+fn response_result(message: &Value) -> Result<Value, ClientError> {
+    match message.get("error") {
+        Some(e) => Err(ClientError::Rpc {
+            code: e["code"].as_i64().unwrap_or(0),
+            message: e["message"].as_str().unwrap_or_default().to_string(),
+            data: e.get("data").cloned(),
+        }),
+        None => Ok(message.get("result").cloned().unwrap_or(Value::Null)),
+    }
 }
 
 /// Result of `tools/call`.
@@ -113,6 +269,13 @@ pub struct McpClient {
     next_id: u64,
     /// Notifications received so far (logging, progress, list changes, ...).
     pub notifications: Vec<Value>,
+    /// Responses that arrived while no request was waiting for them: an
+    /// error with a `null` id (the reply to input the server could not
+    /// parse), or the late answer to a request that had timed out. A request
+    /// looks here first. Only the newest few are kept.
+    pub unclaimed: Vec<Value>,
+    /// Set once the connection is unusable; every later call returns it.
+    dead: Option<ClientError>,
     /// The `initialize` result.
     pub server: Value,
     /// Hybrid key the server proved, on the PQ transport.
@@ -136,21 +299,24 @@ impl McpClient {
                     .map_err(|e| transport(format!("spawn {}: {e}", program.display())))?;
                 let stdin = child.stdin.take().ok_or_else(|| transport("no stdin"))?;
                 let stdout = child.stdout.take().ok_or_else(|| transport("no stdout"))?;
+                let incoming = Incoming::spawn(|queue| read_stdio(stdout, queue));
                 (
                     Transport::Stdio {
                         child,
                         stdin,
-                        stdout: BufReader::new(stdout).lines(),
+                        incoming,
                     },
                     "stdio",
                 )
             }
             Endpoint::Http { url, token } => (
                 Transport::Http {
-                    http: reqwest::Client::new(),
-                    url,
-                    token,
-                    session: None,
+                    session: HttpSession {
+                        http: reqwest::Client::new(),
+                        url,
+                        token,
+                        id: None,
+                    },
                     initialized: false,
                     events: None,
                     listener: None,
@@ -172,13 +338,21 @@ impl McpClient {
                         .await
                         .map_err(|e| transport(format!("post-quantum handshake failed: {e}")))?;
                 server_key = Some(key);
-                (Transport::Pq { reader, writer }, "pq")
+                (
+                    Transport::Pq {
+                        writer,
+                        incoming: Incoming::spawn(|queue| read_pq(reader, queue)),
+                    },
+                    "pq",
+                )
             }
         };
         let mut client = Self {
             transport,
             next_id: 1,
             notifications: Vec::new(),
+            unclaimed: Vec::new(),
+            dead: None,
             server: Value::Null,
             server_key,
             transport_name,
@@ -208,10 +382,7 @@ impl McpClient {
     /// updates) there.
     async fn open_event_stream(&mut self) {
         let Transport::Http {
-            http,
-            url,
-            token,
-            session: Some(session),
+            session,
             events,
             listener,
             ..
@@ -219,12 +390,16 @@ impl McpClient {
         else {
             return;
         };
-        let mut req = http
-            .get(url.as_str())
+        let Some(id) = session.id.as_deref() else {
+            return;
+        };
+        let mut req = session
+            .http
+            .get(session.url.as_str())
             .header("Accept", "text/event-stream")
             .header("MCP-Protocol-Version", PROTOCOL_VERSION)
-            .header("Mcp-Session-Id", session.as_str());
-        if let Some(t) = token.as_deref() {
+            .header("Mcp-Session-Id", id);
+        if let Some(t) = session.token.as_deref() {
             req = req.bearer_auth(t);
         }
         let Ok(mut resp) = req.send().await else {
@@ -233,9 +408,9 @@ impl McpClient {
         if !resp.status().is_success() {
             return;
         }
-        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let (tx, rx) = mpsc::unbounded_channel();
         *events = Some(rx);
-        *listener = Some(tokio::spawn(async move {
+        *listener = Some(AbortOnDrop(tokio::spawn(async move {
             let mut buffer: Vec<u8> = Vec::new();
             while let Ok(Some(chunk)) = resp.chunk().await {
                 buffer.extend_from_slice(&chunk);
@@ -245,7 +420,15 @@ impl McpClient {
                     }
                 }
             }
-        }));
+        })));
+    }
+
+    /// HTTP only: the `Mcp-Session-Id` the server gave this client.
+    pub fn session_id(&self) -> Option<&str> {
+        match &self.transport {
+            Transport::Http { session, .. } => session.id.as_deref(),
+            _ => None,
+        }
     }
 
     /// Move anything waiting on the HTTP event stream into `notifications`.
@@ -270,9 +453,7 @@ impl McpClient {
         if !params.is_null() {
             message["params"] = params;
         }
-        tokio::time::timeout(TIMEOUT, self.round_trip(message, Some(id)))
-            .await
-            .map_err(|_| transport(format!("{method}: no response within {TIMEOUT:?}")))?
+        self.round_trip(message, Some(id)).await
     }
 
     /// `request`, with a progress token attached.
@@ -296,41 +477,38 @@ impl McpClient {
     /// Send bytes that are not a JSON-RPC message and return the server's
     /// reply, if it sends one within two seconds. For protocol tests.
     pub async fn send_raw_line(&mut self, raw: &str) -> Result<Option<Value>, ClientError> {
-        match &mut self.transport {
-            Transport::Stdio { stdin, .. } => {
-                stdin.write_all(raw.as_bytes()).await.map_err(transport)?;
-                stdin.write_all(b"\n").await.map_err(transport)?;
-                stdin.flush().await.map_err(transport)?;
+        if let Transport::Http { session, .. } = &mut self.transport {
+            let mut req = session
+                .http
+                .post(session.url.as_str())
+                .header("Content-Type", "application/json")
+                .header("Accept", "application/json, text/event-stream")
+                .header("MCP-Protocol-Version", PROTOCOL_VERSION)
+                .body(raw.to_string());
+            if let Some(id) = session.id.as_deref() {
+                req = req.header("Mcp-Session-Id", id);
             }
-            Transport::Pq { writer, .. } => writer.send(raw.as_bytes()).await.map_err(transport)?,
-            Transport::Http {
-                http,
-                url,
-                token,
-                session,
-                ..
-            } => {
-                let mut req = http
-                    .post(url.as_str())
-                    .header("Content-Type", "application/json")
-                    .header("Accept", "application/json, text/event-stream")
-                    .header("MCP-Protocol-Version", PROTOCOL_VERSION)
-                    .body(raw.to_string());
-                if let Some(s) = session {
-                    req = req.header("Mcp-Session-Id", s.as_str());
-                }
-                if let Some(t) = token {
-                    req = req.bearer_auth(t);
-                }
-                let resp = req.send().await.map_err(transport)?;
-                let text = resp.text().await.map_err(transport)?;
-                return Ok(serde_json::from_str(&text).ok());
+            if let Some(t) = session.token.as_deref() {
+                req = req.bearer_auth(t);
             }
+            let resp = req.send().await.map_err(transport)?;
+            let text = resp.text().await.map_err(transport)?;
+            return Ok(serde_json::from_str(&text).ok());
         }
-        match tokio::time::timeout(Duration::from_secs(2), self.read_message()).await {
-            Ok(Ok(v)) => Ok(Some(v)),
-            Ok(Err(e)) => Err(e),
-            Err(_) => Ok(None),
+        self.write_text(raw).await?;
+        // The reply, if any, is a response. Notifications that arrive first
+        // are kept as usual.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let message = match tokio::time::timeout_at(deadline, self.read_message()).await {
+                Ok(message) => message?,
+                Err(_) => return Ok(None),
+            };
+            match kind(&message) {
+                Kind::Response => return Ok(Some(message)),
+                Kind::Notification => self.notifications.push(message),
+                Kind::ServerRequest => self.answer_server_request(&message).await?,
+            }
         }
     }
 
@@ -347,99 +525,149 @@ impl McpClient {
                 .ok()
                 .flatten();
         }
-        match tokio::time::timeout(wait, self.read_message()).await {
-            Ok(Ok(v)) if v.get("id").is_none() => Some(v),
-            _ => None,
+        // One deadline for the whole wait: messages that are not
+        // notifications do not extend it.
+        let deadline = Instant::now() + wait;
+        loop {
+            let message = tokio::time::timeout_at(deadline, self.read_message())
+                .await
+                .ok()?
+                .ok()?;
+            match kind(&message) {
+                Kind::Notification => return Some(message),
+                // Not what the caller is waiting for, but not to be lost.
+                Kind::Response => self.keep_unclaimed(message),
+                Kind::ServerRequest => self.answer_server_request(&message).await.ok()?,
+            }
         }
     }
 
+    /// Next complete message of a stream transport.
+    ///
+    /// Safe to abandon (timeout, dropped future): it waits on the reader
+    /// task's queue and takes a message only when a whole one is there.
     async fn read_message(&mut self) -> Result<Value, ClientError> {
-        match &mut self.transport {
-            Transport::Stdio { stdout, .. } => loop {
-                let line = stdout
-                    .next_line()
-                    .await
-                    .map_err(transport)?
-                    .ok_or_else(|| transport("server closed stdout"))?;
-                if line.trim().is_empty() {
-                    continue;
-                }
-                return serde_json::from_str(&line).map_err(|e| {
-                    transport(format!(
-                        "server wrote a non-JSON line to stdout: {e}: {line}"
-                    ))
-                });
-            },
-            Transport::Pq { reader, .. } => {
-                let frame = reader
-                    .recv()
-                    .await
-                    .map_err(transport)?
-                    .ok_or_else(|| transport("server closed the channel"))?;
-                serde_json::from_slice(&frame).map_err(transport)
-            }
-            Transport::Http { .. } => Err(transport("http has no standalone read")),
+        if let Some(e) = &self.dead {
+            return Err(e.clone());
         }
+        let incoming = match &mut self.transport {
+            Transport::Stdio { incoming, .. } | Transport::Pq { incoming, .. } => incoming,
+            Transport::Http { .. } => return Err(transport("http has no standalone read")),
+        };
+        let closed = match incoming.queue.recv().await {
+            Some(Read::Message(message)) => return Ok(message),
+            Some(Read::Garbage(e)) => return Err(e),
+            Some(Read::Closed(e)) => e,
+            None => transport("the connection's reader stopped"),
+        };
+        self.dead = Some(closed.clone());
+        Err(closed)
     }
 
     async fn write_message(&mut self, message: &Value) -> Result<(), ClientError> {
-        let text = message.to_string();
-        match &mut self.transport {
-            Transport::Stdio { stdin, .. } => {
-                stdin.write_all(text.as_bytes()).await.map_err(transport)?;
-                stdin.write_all(b"\n").await.map_err(transport)?;
-                stdin.flush().await.map_err(transport)
+        self.write_text(&message.to_string()).await
+    }
+
+    /// Write one message on a stream transport (nothing on HTTP).
+    ///
+    /// A write cannot be abandoned half way: part of a line or of a sealed
+    /// frame would be on the wire, and the PQ sequence number already spent.
+    /// So if the server does not take the bytes in time, the connection is
+    /// given up for good instead of being left in an unknown state.
+    async fn write_text(&mut self, text: &str) -> Result<(), ClientError> {
+        if let Some(e) = &self.dead {
+            return Err(e.clone());
+        }
+        let write = async {
+            match &mut self.transport {
+                Transport::Stdio { stdin, .. } => {
+                    stdin.write_all(text.as_bytes()).await.map_err(transport)?;
+                    stdin.write_all(b"\n").await.map_err(transport)?;
+                    stdin.flush().await.map_err(transport)
+                }
+                Transport::Pq { writer, .. } => {
+                    writer.send(text.as_bytes()).await.map_err(transport)
+                }
+                Transport::Http { .. } => Ok(()),
             }
-            Transport::Pq { writer, .. } => writer.send(text.as_bytes()).await.map_err(transport),
-            Transport::Http { .. } => Ok(()),
+        };
+        match tokio::time::timeout(TIMEOUT, write).await {
+            Ok(written) => written,
+            Err(_) => {
+                let e = transport(format!(
+                    "the server did not accept a message within {TIMEOUT:?}; connection given up"
+                ));
+                self.dead = Some(e.clone());
+                Err(e)
+            }
         }
     }
 
-    /// Classify an incoming message; returns the result if it answers `id`.
+    /// Answer a server-to-client request. This client offers no
+    /// capabilities, so only ping can legitimately arrive.
+    async fn answer_server_request(&mut self, request: &Value) -> Result<(), ClientError> {
+        let reply = if request["method"] == "ping" {
+            json!({ "jsonrpc": "2.0", "id": request["id"], "result": {} })
+        } else {
+            json!({ "jsonrpc": "2.0", "id": request["id"], "error": { "code": -32601, "message": "not supported by pq-cli" } })
+        };
+        self.write_message(&reply).await
+    }
+
+    fn keep_unclaimed(&mut self, response: Value) {
+        if self.unclaimed.len() >= MAX_UNCLAIMED {
+            self.unclaimed.remove(0);
+        }
+        self.unclaimed.push(response);
+    }
+
+    /// A response to request `id` that arrived before anyone asked for it.
+    fn take_unclaimed(&mut self, id: u64) -> Option<Value> {
+        let at = self
+            .unclaimed
+            .iter()
+            .position(|r| r["id"].as_u64() == Some(id))?;
+        Some(self.unclaimed.remove(at))
+    }
+
+    /// Handle one incoming message; returns the result if it answers `id`.
     async fn dispatch(
         &mut self,
         message: Value,
         id: Option<u64>,
     ) -> Result<Option<Result<Value, ClientError>>, ClientError> {
-        let has_method = message.get("method").is_some();
-        match (has_method, message.get("id")) {
-            (true, None) => self.notifications.push(message),
-            (true, Some(request_id)) => {
-                // Server-to-client request. This client offers no capabilities,
-                // so only ping can legitimately arrive.
-                let reply = if message["method"] == "ping" {
-                    json!({ "jsonrpc": "2.0", "id": request_id, "result": {} })
-                } else {
-                    json!({ "jsonrpc": "2.0", "id": request_id, "error": { "code": -32601, "message": "not supported by pq-cli" } })
-                };
-                self.write_message(&reply).await?;
+        match kind(&message) {
+            Kind::Notification => self.notifications.push(message),
+            Kind::ServerRequest => self.answer_server_request(&message).await?,
+            Kind::Response if id.is_some() && message["id"].as_u64() == id => {
+                return Ok(Some(response_result(&message)));
             }
-            (false, Some(response_id)) if id.is_some() && response_id.as_u64() == id => {
-                return Ok(Some(match message.get("error") {
-                    Some(e) => Err(ClientError::Rpc {
-                        code: e["code"].as_i64().unwrap_or(0),
-                        message: e["message"].as_str().unwrap_or_default().to_string(),
-                        data: e.get("data").cloned(),
-                    }),
-                    None => Ok(message.get("result").cloned().unwrap_or(Value::Null)),
-                }));
-            }
-            // An error with a null id (e.g. a parse error) or a stray response.
-            _ => self.notifications.push(message),
+            Kind::Response => self.keep_unclaimed(message),
         }
         Ok(None)
     }
 
     async fn round_trip(&mut self, message: Value, id: Option<u64>) -> Result<Value, ClientError> {
+        let method = message["method"].as_str().unwrap_or_default().to_string();
+        let late = || transport(format!("{method}: no response within {TIMEOUT:?}"));
         if matches!(self.transport, Transport::Http { .. }) {
-            return self.http_round_trip(message, id).await;
+            // Giving up on an HTTP exchange only drops that one connection.
+            return tokio::time::timeout(TIMEOUT, self.http_round_trip(message, id))
+                .await
+                .map_err(|_| late())?;
         }
         self.write_message(&message).await?;
-        if id.is_none() {
+        let Some(request_id) = id else {
             return Ok(Value::Null);
+        };
+        if let Some(early) = self.take_unclaimed(request_id) {
+            return response_result(&early);
         }
+        let deadline = Instant::now() + TIMEOUT;
         loop {
-            let incoming = self.read_message().await?;
+            let incoming = tokio::time::timeout_at(deadline, self.read_message())
+                .await
+                .map_err(|_| late())??;
             if let Some(result) = self.dispatch(incoming, id).await? {
                 return result;
             }
@@ -452,9 +680,6 @@ impl McpClient {
         id: Option<u64>,
     ) -> Result<Value, ClientError> {
         let Transport::Http {
-            http,
-            url,
-            token,
             session,
             initialized,
             ..
@@ -462,18 +687,19 @@ impl McpClient {
         else {
             return Err(transport("not http"));
         };
-        let mut req = http
-            .post(url.as_str())
+        let mut req = session
+            .http
+            .post(session.url.as_str())
             .header("Content-Type", "application/json")
             .header("Accept", "application/json, text/event-stream")
             .json(&message);
         if *initialized {
             req = req.header("MCP-Protocol-Version", PROTOCOL_VERSION);
         }
-        if let Some(s) = session.as_deref() {
+        if let Some(s) = session.id.as_deref() {
             req = req.header("Mcp-Session-Id", s);
         }
-        if let Some(t) = token.as_deref() {
+        if let Some(t) = session.token.as_deref() {
             req = req.bearer_auth(t);
         }
         let mut resp = req.send().await.map_err(transport)?;
@@ -482,7 +708,7 @@ impl McpClient {
             .get("mcp-session-id")
             .and_then(|v| v.to_str().ok())
         {
-            *session = Some(s.to_string());
+            session.id = Some(s.to_string());
         }
         let status = resp.status();
         let content_type = resp
@@ -503,17 +729,13 @@ impl McpClient {
             let Ok(body) = serde_json::from_str::<Value>(&text) else {
                 return Err(transport(format!("HTTP {status}: {}", text.trim())));
             };
-            return match self.dispatch(body.clone(), id).await? {
-                Some(result) => result,
-                // An error object without our id (e.g. HTTP 400 parse errors).
-                None => match body.get("error") {
-                    Some(e) => Err(ClientError::Rpc {
-                        code: e["code"].as_i64().unwrap_or(0),
-                        message: e["message"].as_str().unwrap_or_default().to_string(),
-                        data: e.get("data").cloned(),
-                    }),
-                    None => Err(transport(format!("HTTP {status}: unexpected body"))),
-                },
+            // The body of a POST answers that POST: our response, or an
+            // error object without our id (e.g. HTTP 400 parse errors).
+            return match kind(&body) {
+                Kind::Response if body["id"].as_u64() == id || body.get("error").is_some() => {
+                    response_result(&body)
+                }
+                _ => Err(transport(format!("HTTP {status}: unexpected body"))),
             };
         }
         // Server-sent events: one JSON-RPC message per event, the response last.
@@ -607,23 +829,16 @@ impl McpClient {
             }
             Transport::Pq { mut writer, .. } => writer.shutdown().await,
             Transport::Http {
-                http,
-                url,
-                token,
-                session: Some(session),
+                mut session,
                 listener,
                 ..
             } => {
-                if let Some(listener) = listener {
-                    listener.abort();
+                // Stop reading the event stream before ending the session.
+                drop(listener);
+                if let Some(req) = session.delete() {
+                    let _ = req.send().await;
                 }
-                let mut req = http.delete(url).header("Mcp-Session-Id", session);
-                if let Some(t) = token {
-                    req = req.bearer_auth(t);
-                }
-                let _ = req.send().await;
             }
-            Transport::Http { .. } => {}
         }
     }
 }

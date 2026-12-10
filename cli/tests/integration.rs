@@ -12,7 +12,7 @@ use std::{
 
 use pq_cli::{client::Endpoint, selftest, ClientError, McpClient};
 use pq_mcp::{
-    channel::{Identity, ServerPin},
+    channel::{self, ChannelConfig, ClientPolicy, Identity, ServerPin},
     store::Store,
 };
 use serde_json::{json, Value};
@@ -59,6 +59,17 @@ impl Drop for Server {
 impl Server {
     /// Start `pq-mcp --data-dir DIR <global...> <mode> <args...>` on free ports.
     fn start(dir: &Path, global: &[&str], mode: &str, args: &[&str]) -> Self {
+        Self::start_with_env(dir, global, mode, args, &[])
+    }
+
+    /// `start`, with extra environment variables for the server.
+    fn start_with_env(
+        dir: &Path,
+        global: &[&str],
+        mode: &str,
+        args: &[&str],
+        env: &[(&str, &str)],
+    ) -> Self {
         let mut cmd = Command::new(server_bin());
         cmd.arg("--data-dir")
             .arg(dir)
@@ -73,6 +84,10 @@ impl Server {
         }
         let mut child = cmd
             .env("PQ_MCP_LOG", "warn")
+            // The server takes its bearer token from this variable. One set
+            // in the developer's shell would lock every test out.
+            .env_remove("PQ_MCP_TOKEN")
+            .envs(env.iter().copied())
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
@@ -145,8 +160,12 @@ async fn assert_selftest(endpoint: Endpoint) {
     let transport = client.transport_name;
     client.close().await;
     let failed: Vec<_> = checks.iter().filter(|c| !c.pass).collect();
-    assert!(checks.len() >= 45, "only {} checks ran", checks.len());
     assert!(failed.is_empty(), "{transport}: failed checks: {failed:#?}");
+    assert_eq!(
+        checks.len(),
+        selftest::CHECK_COUNT,
+        "{transport}: a check was added or no longer runs"
+    );
 }
 
 // ------------------------------------------------- conformance, 3 ways --
@@ -293,6 +312,423 @@ async fn subscription_crosses_sessions() {
     actor.close().await;
 }
 
+/// After `resources/unsubscribe` the session gets no more
+/// `resources/updated`. (`list_changed` is not a subscription: every session
+/// gets it, before and after.)
+#[tokio::test]
+async fn unsubscribe_stops_resource_updates() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = Server::start(dir.path(), &[], "pq", &[]);
+    let mut watcher = McpClient::connect(server.pq()).await.unwrap();
+    let mut actor = McpClient::connect(server.pq()).await.unwrap();
+    let subscription = json!({ "uri": "pq://wallets" });
+    watcher
+        .request("resources/subscribe", subscription.clone())
+        .await
+        .unwrap();
+
+    // What the watcher is told about one new wallet. The server notifies
+    // before it answers the actor, and frames arrive in order, so the
+    // watcher's ping is answered after everything about that wallet; a short
+    // bounded wait on top covers a late straggler.
+    async fn told(watcher: &mut McpClient, actor: &mut McpClient) -> Vec<String> {
+        watcher.notifications.clear();
+        actor.tool("wallet_create", json!({})).await.unwrap();
+        watcher.request("ping", Value::Null).await.unwrap();
+        let mut methods = Vec::new();
+        while let Some(n) = watcher.next_notification(Duration::from_millis(300)).await {
+            methods.push(n["method"].as_str().unwrap_or_default().to_string());
+        }
+        methods
+    }
+    let (updated, list_changed) = (
+        "notifications/resources/updated".to_string(),
+        "notifications/resources/list_changed".to_string(),
+    );
+
+    let subscribed = told(&mut watcher, &mut actor).await;
+    assert!(
+        subscribed.contains(&updated) && subscribed.contains(&list_changed),
+        "{subscribed:?}"
+    );
+
+    watcher
+        .request("resources/unsubscribe", subscription)
+        .await
+        .unwrap();
+    let unsubscribed = told(&mut watcher, &mut actor).await;
+    assert!(!unsubscribed.contains(&updated), "{unsubscribed:?}");
+    // The session still hears from the server, so the silence above is the
+    // unsubscribe and not a dead connection.
+    assert!(unsubscribed.contains(&list_changed), "{unsubscribed:?}");
+    watcher.close().await;
+    actor.close().await;
+}
+
+// ------------------------------------------------------- client plumbing --
+
+/// A wait that runs out while a frame is half read must not lose the half:
+/// the PQ record layer cannot find the next frame again. Also: a response
+/// nobody asked for is kept, not dropped, while waiting for notifications.
+#[tokio::test]
+async fn pq_client_survives_a_wait_that_ends_mid_frame() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let identity = Identity::generate().unwrap();
+    let pin = ServerPin::Fingerprint(identity.public().fingerprint());
+    let (resume, resumed) = tokio::sync::oneshot::channel::<()>();
+
+    // A scripted server on the real channel.
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let (mut reader, mut writer, _) = channel::accept(
+            stream,
+            &identity,
+            &ClientPolicy::AllowAny,
+            ChannelConfig::default(),
+        )
+        .await
+        .unwrap();
+        let next =
+            |frame: Option<Vec<u8>>| -> Value { serde_json::from_slice(&frame.unwrap()).unwrap() };
+        let initialize = next(reader.recv().await.unwrap());
+        assert_eq!(initialize["method"], "initialize");
+        let reply = json!({ "jsonrpc": "2.0", "id": initialize["id"], "result": {
+            "protocolVersion": "2025-11-25", "capabilities": {},
+            "serverInfo": { "name": "scripted", "version": "0" } } });
+        writer.send(reply.to_string().as_bytes()).await.unwrap();
+        let initialized = next(reader.recv().await.unwrap());
+        assert_eq!(initialized["method"], "notifications/initialized");
+
+        // Half a frame, a pause longer than the client's wait, the rest.
+        let text = "한국어 廣東話 ".repeat(200);
+        let first = json!({ "jsonrpc": "2.0", "method": "notifications/message", "params": { "level": "info", "data": text } });
+        let frame = writer.seal_only(first.to_string().as_bytes()).unwrap();
+        let cut = frame.len() / 2;
+        writer.send_raw(&frame[..cut]).await.unwrap();
+        resumed.await.unwrap();
+        writer.send_raw(&frame[cut..]).await.unwrap();
+        // A response to a request the client is not waiting for, then
+        // another notification.
+        for message in [
+            json!({ "jsonrpc": "2.0", "id": 999, "result": { "late": true } }),
+            json!({ "jsonrpc": "2.0", "method": "notifications/tools/list_changed" }),
+        ] {
+            writer.send(message.to_string().as_bytes()).await.unwrap();
+        }
+        let ping = next(reader.recv().await.unwrap());
+        assert_eq!(ping["method"], "ping");
+        let pong = json!({ "jsonrpc": "2.0", "id": ping["id"], "result": {} });
+        writer.send(pong.to_string().as_bytes()).await.unwrap();
+        text
+    });
+
+    let mut client = McpClient::connect(Endpoint::Pq {
+        addr,
+        pin,
+        identity: None,
+    })
+    .await
+    .unwrap();
+    assert_eq!(client.server["serverInfo"]["name"], "scripted");
+    // Runs out with half a frame on the wire.
+    assert_eq!(
+        client.next_notification(Duration::from_millis(300)).await,
+        None
+    );
+    resume.send(()).unwrap();
+    let first = client
+        .next_notification(Duration::from_secs(5))
+        .await
+        .expect("the frame that was half sent arrives whole");
+    let second = client
+        .next_notification(Duration::from_secs(5))
+        .await
+        .expect("the next frame is still in step");
+    assert_eq!(second["method"], "notifications/tools/list_changed");
+    assert_eq!(
+        client.unclaimed,
+        [json!({ "jsonrpc": "2.0", "id": 999, "result": { "late": true } })],
+        "the stray response was kept"
+    );
+    assert_eq!(client.request("ping", Value::Null).await, Ok(json!({})));
+    let text = server.await.unwrap();
+    assert_eq!(first["params"]["data"], text.as_str());
+    client.close().await;
+}
+
+/// A client that is dropped without `close()` (a cancelled web request)
+/// must not leave its HTTP session behind on the server.
+#[tokio::test]
+async fn dropping_an_http_client_ends_its_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = Server::start(dir.path(), &[], "http", &[]);
+    let url = server.http_url.clone().unwrap();
+    let mut client = McpClient::connect(server.http()).await.unwrap();
+    let session = client.session_id().expect("a session id").to_string();
+    let ping = || {
+        post(&url)
+            .header("Mcp-Session-Id", &session)
+            .header("MCP-Protocol-Version", "2025-11-25")
+            .body(r#"{"jsonrpc":"2.0","id":77,"method":"ping"}"#)
+    };
+    assert_eq!(client.request("ping", Value::Null).await, Ok(json!({})));
+    assert_eq!(ping().send().await.unwrap().status(), 200);
+
+    drop(client);
+    let mut status = 200;
+    for _ in 0..50 {
+        status = ping().send().await.unwrap().status().as_u16();
+        if status == 404 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(status, 404, "the session outlived its client");
+}
+
+// ------------------------------------------------------- payloads, errors --
+
+/// About 100 kB of Korean and Chinese text through an envelope, opened over
+/// every transport. HTTP delivers it as server-sent events in network-sized
+/// chunks that split multi-byte characters (this once corrupted the text).
+#[tokio::test]
+async fn large_non_ascii_payload_is_identical_over_every_transport() {
+    let dir = tempfile::tempdir().unwrap();
+    let plaintext =
+        "양자내성 암호는 격자 문제에 기반한다. 後量子密碼學以格問題為基礎。✓ ".repeat(1100);
+    assert!((90_000..150_000).contains(&plaintext.len()));
+
+    let mut local = McpClient::connect(stdio(dir.path(), &[])).await.unwrap();
+    local
+        .tool("wallet_create", json!({ "label": "reader" }))
+        .await
+        .unwrap();
+    let sealed = local
+        .tool(
+            "envelope_seal",
+            json!({ "recipient": "reader", "context": "big", "plaintext": plaintext }),
+        )
+        .await
+        .unwrap();
+    let open = json!({ "wallet": "reader", "context": "big", "envelope": sealed["envelope"] });
+    let over_stdio = local.tool("envelope_open", open.clone()).await.unwrap();
+    local.close().await;
+    assert_eq!(over_stdio["plaintext"], plaintext.as_str());
+
+    let server = Server::start(dir.path(), &[], "serve", &[]);
+    for endpoint in [server.http(), server.pq()] {
+        let mut c = McpClient::connect(endpoint).await.unwrap();
+        let transport = c.transport_name;
+        let opened = c.tool("envelope_open", open.clone()).await.unwrap();
+        c.close().await;
+        let (got, want) = (
+            opened["plaintext"].as_str().expect("text"),
+            over_stdio["plaintext"].as_str().unwrap(),
+        );
+        // Compared as bytes: a replacement character is the same length in
+        // characters but not the same bytes.
+        assert!(
+            got.as_bytes() == want.as_bytes(),
+            "{transport}: {} bytes, expected {}",
+            got.len(),
+            want.len()
+        );
+    }
+}
+
+/// Wrong arguments are answered with a message that says what is wrong.
+#[tokio::test]
+async fn argument_errors_say_what_is_wrong() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut c = McpClient::connect(stdio(dir.path(), &[])).await.unwrap();
+    let wallet = c
+        .tool("wallet_create", json!({ "label": "alice" }))
+        .await
+        .unwrap();
+
+    // Tool errors: an `isError` result whose text names the problem.
+    let tool_errors: [(&str, Value, &[&str]); 9] = [
+        (
+            "sign_message",
+            json!({ "wallet": 7, "message": "m" }),
+            &["\"wallet\"", "must be a string"],
+        ),
+        (
+            "sign_message",
+            json!({ "wallet": "alice", "message": ["m"] }),
+            &["\"message\"", "must be a string"],
+        ),
+        (
+            "wallet_create",
+            json!({ "label": true }),
+            &["\"label\"", "must be a string"],
+        ),
+        (
+            "wallet_create",
+            json!({ "from": "alice", "index": "1" }),
+            &["\"index\"", "whole number"],
+        ),
+        (
+            "wallet_create",
+            json!({ "from": "alice", "index": -1 }),
+            &["\"index\"", "whole number"],
+        ),
+        (
+            "verify_message",
+            json!({ "public_key": 1, "message": "m", "signature": "00" }),
+            &["\"public_key\"", "must be a string"],
+        ),
+        (
+            "crack_run",
+            json!({ "demo": 3 }),
+            &["\"demo\"", "must be a string"],
+        ),
+        (
+            "envelope_seal",
+            json!({ "recipient": "garbage", "context": "c", "plaintext": "p" }),
+            &["garbage", "hex encryption key"],
+        ),
+        (
+            "envelope_open",
+            json!({ "wallet": "alice", "context": "c", "envelope": "not hex" }),
+            &["\"envelope\"", "not valid hex"],
+        ),
+    ];
+    for (tool, arguments, expected) in tool_errors {
+        let outcome = c.call_tool(tool, arguments.clone()).await.unwrap();
+        assert!(outcome.is_error, "{tool} {arguments}: {}", outcome.text);
+        for part in expected {
+            assert!(
+                outcome.text.contains(part),
+                "{tool} {arguments}: {:?} lacks {part:?}",
+                outcome.text
+            );
+        }
+    }
+
+    // A key or signature of the wrong length is not an error: the answer is
+    // "not valid", with each problem listed.
+    let genuine = c
+        .tool("sign_message", json!({ "wallet": "alice", "message": "m" }))
+        .await
+        .unwrap();
+    let (key, signature) = (
+        wallet["public_key"].as_str().unwrap(),
+        genuine["signature"].as_str().unwrap(),
+    );
+    let verify = |key: &str, signature: &str| json!({ "public_key": key, "message": "m", "signature": signature });
+    let problems = |v: &Value| -> Vec<String> {
+        v["problems"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p.as_str().unwrap().to_string())
+            .collect()
+    };
+    let good = c
+        .tool("verify_message", verify(key, signature))
+        .await
+        .unwrap();
+    assert_eq!(
+        (good["valid"].clone(), problems(&good).len()),
+        (json!(true), 0)
+    );
+    let short_key = c
+        .tool("verify_message", verify(&key[..key.len() - 2], signature))
+        .await
+        .unwrap();
+    assert_eq!(short_key["valid"], false);
+    assert_eq!(
+        problems(&short_key),
+        ["public key is 2591 bytes, expected 2592"]
+    );
+    let short_signature = c
+        .tool("verify_message", verify(key, &signature[2..]))
+        .await
+        .unwrap();
+    assert_eq!(short_signature["valid"], false);
+    assert_eq!(
+        problems(&short_signature),
+        ["signature is 4626 bytes, expected 4627"]
+    );
+    let both = c
+        .tool("verify_message", verify("00", "0000"))
+        .await
+        .unwrap();
+    assert_eq!(both["valid"], false);
+    assert_eq!(
+        problems(&both),
+        [
+            "public key is 1 bytes, expected 2592",
+            "signature is 2 bytes, expected 4627"
+        ]
+    );
+
+    // Protocol errors: a JSON-RPC error with the right code and a message.
+    let protocol_errors = [
+        (
+            "resources/subscribe",
+            json!({ "uri": "pq://no-such-thing" }),
+            -32002,
+            "unknown resource pq://no-such-thing",
+        ),
+        (
+            "prompts/get",
+            json!({ "name": "no_such_prompt", "arguments": {} }),
+            -32602,
+            "unknown prompt \"no_such_prompt\"",
+        ),
+        (
+            "prompts/get",
+            json!({ "name": "crack_assumptions", "arguments": { "demo": "everything" } }),
+            -32602,
+            "unknown demo \"everything\"",
+        ),
+    ];
+    for (method, params, code, text) in protocol_errors {
+        match c.request(method, params.clone()).await {
+            Err(ClientError::Rpc {
+                code: got, message, ..
+            }) => {
+                assert_eq!(got, code, "{method} {params}: {message}");
+                assert!(message.contains(text), "{method} {params}: {message}");
+            }
+            other => panic!("{method} {params}: {other:?}"),
+        }
+    }
+
+    // Completion for the `demo` argument of the crack_assumptions prompt.
+    let mut complete = async |typed: &str| -> Vec<String> {
+        let result = c
+            .request(
+                "completion/complete",
+                json!({
+                    "ref": { "type": "ref/prompt", "name": "crack_assumptions" },
+                    "argument": { "name": "demo", "value": typed },
+                }),
+            )
+            .await
+            .unwrap();
+        result["completion"]["values"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(complete("re").await, ["replay", "reorder"]);
+    assert_eq!(complete("ALL").await, ["all"]);
+    assert_eq!(complete("zz").await, Vec::<String>::new());
+    let every: Vec<String> = pq_mcp::attacks::DEMOS
+        .iter()
+        .map(|d| d.to_string())
+        .chain(["all".to_string()])
+        .collect();
+    assert_eq!(complete("").await, every);
+    c.close().await;
+}
+
 // ------------------------------------------------------ authorization --
 
 /// A9: `--allow-tool` hides and refuses everything else, on any transport.
@@ -347,8 +783,20 @@ async fn allow_client_requires_a_listed_signature() {
         ("anonymous", None),
         ("unlisted", Some(Identity::generate().unwrap())),
     ] {
+        // The server checks the client only after its own part of the
+        // handshake, and says nothing: it drops the socket. So the client
+        // gets through the handshake and then finds the connection gone
+        // (closed, or reset when its `initialize` was still unread).
         match McpClient::connect(endpoint(identity)).await {
-            Err(ClientError::Transport(_)) => {}
+            Err(ClientError::Transport(e)) => {
+                let gone = ["closed", "reset", "Broken pipe", "eof"]
+                    .iter()
+                    .any(|sign| e.contains(sign));
+                assert!(
+                    gone && !e.contains("timed out") && !e.contains("handshake failed"),
+                    "{who}: {e}"
+                );
+            }
             Err(other) => panic!("{who}: unexpected error {other}"),
             Ok(_) => panic!("{who} client was admitted"),
         }
@@ -363,10 +811,19 @@ async fn http_bearer_token() {
     for bad in [None, Some("wrong".to_string())] {
         let r = McpClient::connect(Endpoint::Http {
             url: url.clone(),
-            token: bad,
+            token: bad.clone(),
         })
         .await;
-        assert!(r.is_err(), "connected without the right token");
+        match r {
+            Err(ClientError::Transport(e)) => {
+                assert!(
+                    e.contains("401") && e.contains("bearer token"),
+                    "{bad:?}: {e}"
+                )
+            }
+            Err(other) => panic!("{bad:?}: unexpected error {other}"),
+            Ok(_) => panic!("{bad:?}: connected without the right token"),
+        }
     }
     let mut c = McpClient::connect(Endpoint::Http {
         url: url.clone(),
@@ -384,6 +841,36 @@ async fn http_bearer_token() {
         .unwrap()
         .status();
     assert_eq!(status, 401);
+}
+
+/// The token can come from the environment instead of `--token` (which is
+/// why the other tests start their servers without that variable).
+#[tokio::test]
+async fn http_bearer_token_from_the_environment() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = Server::start_with_env(
+        dir.path(),
+        &[],
+        "http",
+        &[],
+        &[("PQ_MCP_TOKEN", "from-env")],
+    );
+    let url = server.http_url.clone().unwrap();
+    let status = post(&url).body(INIT).send().await.unwrap().status();
+    assert_eq!(status, 401);
+    match McpClient::connect(server.http()).await {
+        Err(ClientError::Transport(e)) => assert!(e.contains("401"), "{e}"),
+        Err(other) => panic!("unexpected error {other}"),
+        Ok(_) => panic!("connected without the token"),
+    }
+    let mut c = McpClient::connect(Endpoint::Http {
+        url,
+        token: Some("from-env".into()),
+    })
+    .await
+    .expect("the token from the environment is accepted");
+    assert_eq!(c.request("ping", Value::Null).await, Ok(json!({})));
+    c.close().await;
 }
 
 // ------------------------------------------------ attacks on a live server --
@@ -630,6 +1117,8 @@ async fn http_stateless_2026_07_28() {
 
 fn cli(dir: &Path, args: &[&str]) -> (bool, String, String) {
     let out = Command::new(cli_bin())
+        // pq-cli reads its `--token` from this variable too.
+        .env_remove("PQ_MCP_TOKEN")
         .arg("--data-dir")
         .arg(dir)
         .arg("--server")

@@ -81,6 +81,15 @@ const EXPECTED_TOOLS: &[&str] = &[
     "crack_run",
 ];
 
+/// Number of checks in a complete run, on every transport. Tests compare
+/// against it, so a check that silently stops running is noticed. (A run
+/// stops early, with fewer checks and one failure, only if the first
+/// `wallet_create` fails.)
+pub const CHECK_COUNT: usize = 47;
+
+/// Longest wait for a notification that must arrive.
+const NOTIFICATION_WAIT: Duration = Duration::from_secs(3);
+
 /// Run every check. Creates two wallets with a random label prefix and
 /// deletes them again.
 pub async fn run(c: &mut McpClient) -> Vec<Check> {
@@ -553,11 +562,8 @@ pub async fn run(c: &mut McpClient) -> Vec<Check> {
         .request("resources/read", json!({ "uri": "pq://nope" }))
         .await;
     r.check(
-        "resources/read unknown uri is an error",
-        matches!(
-            missing.as_ref().err().and_then(ClientError::code),
-            Some(-32002) | Some(-32602)
-        ),
+        "resources/read unknown uri -> -32002 (resource not found)",
+        missing.as_ref().err().and_then(ClientError::code) == Some(-32002),
         format!("{:?}", missing.map(|v| short(&v))),
     );
 
@@ -568,27 +574,25 @@ pub async fn run(c: &mut McpClient) -> Vec<Check> {
         .await;
     let bob = format!("{tag}-bob");
     let second = c.tool("wallet_create", json!({ "label": bob })).await;
+    // Both must arrive, on every transport: `updated` because this session
+    // subscribed to pq://wallets, `list_changed` because a wallet resource
+    // was added.
     let mut seen = Vec::new();
-    while let Some(n) = c.next_notification(Duration::from_millis(600)).await {
-        seen.push(n["method"].as_str().unwrap_or_default().to_string());
-        if seen.iter().any(|m| m == "notifications/resources/updated")
-            && seen
-                .iter()
-                .any(|m| m == "notifications/resources/list_changed")
-        {
+    let (mut updated, mut changed) = (false, false);
+    let deadline = tokio::time::Instant::now() + NOTIFICATION_WAIT;
+    while !(updated && changed) {
+        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let Some(n) = c.next_notification(left).await else {
             break;
-        }
+        };
+        updated |= n["method"] == "notifications/resources/updated"
+            && n["params"]["uri"] == "pq://wallets";
+        changed |= n["method"] == "notifications/resources/list_changed";
+        seen.push(n["method"].as_str().unwrap_or_default().to_string());
     }
-    let updated = seen.iter().any(|m| m == "notifications/resources/updated");
-    let changed = seen
-        .iter()
-        .any(|m| m == "notifications/resources/list_changed");
     r.check(
-        "resources/subscribe: creating a wallet notifies the subscriber",
-        subscribed.is_ok()
-            && second.is_ok()
-            && (updated || changed)
-            && (transport == "http" || (updated && changed)),
+        "resources/subscribe: creating a wallet sends resources/updated and list_changed",
+        subscribed.is_ok() && second.is_ok() && updated && changed,
         format!(
             "subscribe {:?}; received {seen:?}",
             subscribed.map(|_| "ok")
@@ -750,34 +754,65 @@ pub async fn run(c: &mut McpClient) -> Vec<Check> {
         .request("logging/setLevel", json!({ "level": "emergency" }))
         .await;
     c.notifications.clear();
-    let _ = c.tool("wallet_list", json!({})).await;
-    let mut noisy = c
-        .notifications
-        .iter()
-        .any(|n| n["method"] == "notifications/message");
-    while let Some(n) = c.next_notification(Duration::from_millis(150)).await {
-        noisy |= n["method"] == "notifications/message";
+    let silenced = c.tool("wallet_list", json!({})).await;
+    // "No log arrived" proves nothing by itself: the log could be late, or
+    // logging could be broken. So a second call is made with logging back
+    // on. A session's logs arrive in the order they were sent, so once the
+    // second call's log is here, a log of the first would be here too.
+    let loud = c
+        .request("logging/setLevel", json!({ "level": "debug" }))
+        .await;
+    let marker = c.tool("chain_note", json!({})).await;
+    let mut logged = Vec::new();
+    let deadline = tokio::time::Instant::now() + NOTIFICATION_WAIT;
+    while !logged.iter().any(|tool| tool == "chain_note") {
+        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let Some(n) = c.next_notification(left).await else {
+            break;
+        };
+        if n["method"] == "notifications/message" {
+            let tool = n["params"]["data"]["tool"].as_str().unwrap_or_default();
+            logged.push(tool.to_string());
+        }
     }
     r.check(
-        "logging/setLevel emergency silences logs",
-        quiet.is_ok() && !noisy,
-        format!("noisy: {noisy}"),
+        "logging/setLevel emergency: that call is not logged, the next call at debug is",
+        quiet.is_ok()
+            && silenced.is_ok()
+            && loud.is_ok()
+            && marker.is_ok()
+            && logged.iter().any(|tool| tool == "chain_note")
+            && !logged.iter().any(|tool| tool == "wallet_list"),
+        format!("logs since setLevel emergency, by tool: {logged:?}"),
     );
+    // Quiet again: the next step counts on nothing arriving by itself.
+    let _ = c
+        .request("logging/setLevel", json!({ "level": "emergency" }))
+        .await;
 
     // --- malformed input ---------------------------------------------------
+    // The transports differ here, and each is held to its own behaviour.
+    // HTTP and the PQ channel answer -32700. On stdio the SDK skips a line
+    // it cannot parse and sends nothing; the ping that follows shows that:
+    // answers come in order, so a reply to the bad line would be read before
+    // the ping's and kept in `unclaimed`.
+    let unclaimed = c.unclaimed.len();
     let reply = c.send_raw_line("this is not json").await;
-    let (pass, detail) = match (transport, &reply) {
-        ("stdio", Ok(None)) => (
-            true,
-            "ignored, no reply (the SDK skips unparseable lines on stdio)".to_string(),
-        ),
-        (_, Ok(Some(v))) if v["error"]["code"] == -32700 => {
-            (true, "-32700 Parse error".to_string())
-        }
-        (_, other) => (false, format!("{other:?}")),
-    };
-    r.check("malformed JSON -> -32700 (stdio: ignored)", pass, detail);
     let ping = c.request("ping", Value::Null).await;
+    let stray = c.unclaimed.len().saturating_sub(unclaimed);
+    if transport == "stdio" {
+        r.check(
+            "malformed JSON on stdio: the line is skipped, no reply",
+            matches!(reply, Ok(None)) && ping.is_ok() && stray == 0,
+            format!("reply {reply:?}; {stray} unexpected response(s) before the next ping's"),
+        );
+    } else {
+        r.check(
+            "malformed JSON -> -32700",
+            matches!(&reply, Ok(Some(v)) if v["error"]["code"] == -32700 && v["id"].is_null()),
+            format!("{:?}", reply.map(|v| v.map(|v| short(&v)))),
+        );
+    }
     r.check(
         "session still works after malformed input",
         ping.is_ok(),
