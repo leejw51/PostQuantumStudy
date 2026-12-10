@@ -169,6 +169,8 @@ pub const DICT: &[(&str, &str, &str, &str)] = &[
     ("d.tamper", "Tamper", "변조", "竄改"),
     ("d.reorder", "Reorder", "순서 바꾸기", "調亂次序"),
     ("d.canonical", "Encoding edge cases", "인코딩 경계 사례", "編碼邊界個案"),
+    ("hdr.theme", "Light or dark", "밝게 또는 어둡게", "淺色或者深色"),
+    ("hdr.layout", "Menu at the side or along the top", "메뉴를 옆에 또는 위에", "選單放側邊或者頂部"),
     ("grp.start", "Start", "시작", "開始"),
     ("grp.wallet", "Wallet", "지갑", "錢包"),
     ("grp.security", "Security", "보안", "安全"),

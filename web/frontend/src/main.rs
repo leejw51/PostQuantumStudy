@@ -27,6 +27,65 @@ thread_local! {
 }
 
 const LANG_KEY: &str = "pq-web.lang";
+/// Look-and-feel choices kept in local storage: (name, storage key, values).
+/// The first value is the default; the name is also the `data-` attribute
+/// on `<html>` that the stylesheet reads.
+const PREFS: [(&str, &str, [&str; 2]); 2] = [
+    ("theme", "pq-web.theme", ["dark", "light"]),
+    ("layout", "pq-web.layout", ["vertical", "horizontal"]),
+];
+
+fn pref(name: &str) -> String {
+    document()
+        .document_element()
+        .and_then(|root| root.get_attribute(&format!("data-{name}")))
+        .unwrap_or_default()
+}
+
+/// Apply a look-and-feel choice; `remember` saves it for the next visit.
+fn set_pref(name: &str, value: &str, remember: bool) {
+    let Some((_, key, values)) = PREFS.iter().find(|(n, _, _)| *n == name) else {
+        return;
+    };
+    let value = if values.contains(&value) {
+        value
+    } else {
+        values[0]
+    };
+    if let Some(root) = document().document_element() {
+        let _ = root.set_attribute(&format!("data-{name}"), value);
+    }
+    if remember {
+        if let Some(storage) = local_storage() {
+            let _ = storage.set_item(key, value);
+        }
+    }
+}
+
+/// Saved choices, or the defaults.
+fn load_prefs() {
+    for (name, key, values) in PREFS {
+        let saved = local_storage()
+            .and_then(|st| st.get_item(key).ok()?)
+            .unwrap_or_default();
+        set_pref(
+            name,
+            if saved.is_empty() { values[0] } else { &saved },
+            false,
+        );
+    }
+}
+
+fn toggle_pref(name: &str) {
+    if let Some((_, _, values)) = PREFS.iter().find(|(n, _, _)| *n == name) {
+        let next = if pref(name) == values[0] {
+            values[1]
+        } else {
+            values[0]
+        };
+        set_pref(name, next, true);
+    }
+}
 
 /// Interface text in the current language.
 fn t(key: &str) -> &'static str {
@@ -269,6 +328,11 @@ fn apply_language() {
         let key = e.get_attribute("data-i18n").unwrap_or_default();
         e.set_text_content(Some(t(&key)));
     });
+    each("[data-i18n-title]", &|e, _| {
+        let key = e.get_attribute("data-i18n-title").unwrap_or_default();
+        let _ = e.set_attribute("title", t(&key));
+        let _ = e.set_attribute("aria-label", t(&key));
+    });
     each("[data-i18n-ph]", &|e, _| {
         let key = e.get_attribute("data-i18n-ph").unwrap_or_default();
         let _ = e.set_attribute("placeholder", t(&key));
@@ -472,7 +536,11 @@ fn show_page(name: &str) {
 
 /// Point the architecture frame at the document, in the current language.
 fn load_architecture() {
-    let src = format!("architecture.html#{}", i18n::LANGS[LANG.get()].0);
+    let src = format!(
+        "architecture.html?theme={}#{}",
+        pref("theme"),
+        i18n::LANGS[LANG.get()].0
+    );
     let frame = el("arch-frame");
     if frame.get_attribute("src").as_deref() != Some(&src) {
         let _ = frame.set_attribute("src", &src);
@@ -1163,6 +1231,12 @@ async fn handle(action: String, arg: String) {
         "seal" => report!("envelope-msg", seal()),
         "seal-second" => report!("envelope-msg", use_second_wallet()),
         "copy" => copy(&arg).await,
+        "theme" | "layout" => {
+            toggle_pref(&action);
+            if action == "theme" && el("page-arch").class_list().contains("active") {
+                load_architecture();
+            }
+        }
         "wallet-derive" => match tool("wallet_create", json!({ "from": arg })).await {
             Ok(w) => {
                 let address = s(&w["address"]).to_string();
@@ -1562,6 +1636,40 @@ async fn autotest() {
         format!("{faded} element(s) left faded"),
     );
 
+    // Look-and-feel toggles: applied, saved, and restored.
+    for (name, key, values) in PREFS {
+        handle(name.to_string(), String::new()).await;
+        let saved = local_storage()
+            .and_then(|st| st.get_item(key).ok()?)
+            .unwrap_or_default();
+        let on = pref(name);
+        load_prefs();
+        let reloaded = pref(name);
+        handle(name.to_string(), String::new()).await;
+        check(
+            &format!("{name} toggle"),
+            on == values[1]
+                && saved == values[1]
+                && reloaded == values[1]
+                && pref(name) == values[0],
+            format!("{} -> {on} (saved {saved:?}) -> {}", values[0], pref(name)),
+        );
+        if let Some(storage) = local_storage() {
+            let _ = storage.remove_item(key);
+        }
+    }
+    let _ = sleep(900).await;
+    let background = document()
+        .body()
+        .and_then(|body| web_sys::window()?.get_computed_style(&body).ok()?)
+        .and_then(|style| style.get_property_value("background-color").ok())
+        .unwrap_or_default();
+    check(
+        "dark theme is back after the toggles",
+        background == "rgb(7, 9, 13)",
+        background,
+    );
+
     // Claude Code recipe and the architecture document.
     handle("nav".into(), "connect".into()).await;
     let command = text("connect-cmd");
@@ -1590,7 +1698,7 @@ async fn autotest() {
     let served = fetch_text("architecture.html").await.unwrap_or_default();
     check(
         "architecture document is served and framed",
-        src == "architecture.html#en"
+        src == "architecture.html?theme=dark#en"
             && served.contains("id=\"arch\"")
             && served.contains("id=\"seq\""),
         format!("{src}, {} bytes", served.len()),
@@ -1658,6 +1766,7 @@ fn main() {
             let _ = root.class_list().add_1("still");
         }
     }
+    load_prefs();
     set_language(initial_language(), false);
 
     // One listener for every button: `data-action` names the handler.
