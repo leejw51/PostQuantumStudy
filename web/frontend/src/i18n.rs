@@ -61,7 +61,7 @@ pub const DICT: &[(&str, &str, &str, &str)] = &[
     ("nav.inspector", "MCP inspector", "MCP 인스펙터", "MCP 檢視器"),
     ("nav.selftest", "Self-test", "자가 점검", "自我測試"),
     // header
-    ("hdr.transport", "Transport to the MCP server", "MCP 서버 연결 방식", "連去 MCP 伺服器嘅方式"),
+    ("hdr.transport", "Transport", "연결 방식", "連接方式"),
     ("hdr.wallet", "Wallet", "지갑", "錢包"),
     ("hdr.language", "Language", "언어", "語言"),
     ("opt.pq", "pq · hybrid post-quantum channel (TCP)", "pq · 하이브리드 양자내성 채널 (TCP)", "pq · 混合後量子通道 (TCP)"),
