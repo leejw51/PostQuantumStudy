@@ -94,6 +94,26 @@
   .note b { color: var(--text); }
   .note .tagk { display: inline-block; font: 11px var(--mono); color: var(--mint); border: 1px solid var(--line2); border-radius: 6px; padding: 1px 7px; margin-bottom: 6px; }
   .note .tagk.bad { color: var(--amber); }
+  .tree { display: grid; grid-template-columns: minmax(0, 220px) minmax(0, 1fr); gap: 14px; margin-top: 14px; }
+  @media (max-width: 760px) { .tree { grid-template-columns: minmax(0, 1fr); } }
+  .folders { display: flex; flex-direction: column; gap: 6px; }
+  .folders button { font: inherit; text-align: left; cursor: pointer; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); color: var(--soft); transition: border-color .45s var(--ease), background .45s var(--ease), color .45s var(--ease), transform .5s var(--ease); }
+  .folders button b { display: block; font: 600 13px var(--mono); color: var(--text); }
+  .folders button small { font-size: 12px; color: var(--muted); }
+  .folders button:hover { transform: translateX(3px); border-color: var(--blue); }
+  .folders button[aria-pressed=true] { border-color: var(--mint); background: var(--raised); }
+  .files { margin: 0; padding: 0; list-style: none; }
+  .files li { display: grid; grid-template-columns: minmax(0, 210px) minmax(0, 1fr); gap: 4px 14px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+  .files li:last-child { border-bottom: 0; }
+  .files li span { color: var(--soft); }
+  @media (max-width: 760px) { .files li { grid-template-columns: minmax(0, 1fr); } }
+  .recipes { width: 100%; border-collapse: collapse; }
+  .recipes td { padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  .recipes tr:last-child td { border-bottom: 0; }
+  .recipes td:first-child { white-space: nowrap; width: 1%; }
+  .recipes td:last-child { width: 1%; }
+  .recipes td:nth-child(2) { color: var(--soft); }
+  .recipes button { font: 12px var(--sans); cursor: pointer; padding: 4px 10px; border-radius: 7px; border: 1px solid var(--line2); background: var(--raised); color: var(--text); min-width: 64px; }
   footer { margin-top: 48px; color: var(--muted); font-size: 13px; }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
@@ -137,6 +157,17 @@
   </div>
   <div class="card note" id="note" aria-live="polite"></div>
 
+  <h2 data-t="h.tree"></h2>
+  <p data-t="p.tree"></p>
+  <div class="tree">
+    <div class="folders" id="folders"></div>
+    <div class="card"><ul class="files" id="files" aria-live="polite"></ul></div>
+  </div>
+
+  <h2 data-t="h.recipes"></h2>
+  <p data-t="p.recipes"></p>
+  <div class="card" style="overflow-x:auto"><table class="recipes" id="recipes"></table></div>
+
   <footer data-t="foot"></footer>
 </main>
 
@@ -172,6 +203,18 @@ const UI = {
   "b.stop": ["Stop", "정지", "停止"],
   "count": ["Step {0} of {1}", "{1}단계 중 {0}단계", "第 {0} 步，共 {1} 步"],
   "refused": ["refused", "거부", "拒絕"],
+  "h.tree": ["Program structure", "프로그램 구조", "程式結構"],
+  "p.tree": [
+    "Three Rust crates and a docs folder. Pick a folder to see what each file is for.",
+    "Rust 크레이트 셋과 문서 폴더 하나입니다. 폴더를 고르면 파일마다 무슨 일을 하는지 나옵니다.",
+    "三個 Rust crate 同一個文件資料夾。揀一個資料夾睇下每個檔案做咩。"],
+  "h.recipes": ["Recipes", "레시피", "做法"],
+  "p.recipes": [
+    "Every task is one make command, run in the project folder.",
+    "모든 작업은 프로젝트 폴더에서 실행하는 make 명령 하나입니다.",
+    "每項工作都係喺項目資料夾行一個 make 指令。"],
+  "copy": ["Copy", "복사", "複製"],
+  "copied": ["Copied", "복사됨", "已複製"],
   "foot": [
     "Study project: not audited, not for real funds. Details: README.md, SECURITY.md, docs/SPEC.md.",
     "학습용 프로젝트입니다. 감사를 받지 않았고 실제 자산에 쓰면 안 됩니다. 자세한 내용: README.md, SECURITY.md, docs/SPEC.md.",
@@ -340,6 +383,58 @@ const FLOWS = [
     ] },
 ];
 
+// Folders: [path, summary, [[file, what it is for], ...]]
+const TREE = [
+  ["mcp/", ["the server: pqmcp", "서버: pqmcp", "伺服器：pqmcp"], [
+    ["src/cli.rs", ["Command line: stdio, http, pq, serve, install, guide.", "명령줄: stdio, http, pq, serve, install, guide.", "指令列：stdio、http、pq、serve、install、guide。"]],
+    ["src/server.rs", ["The MCP tools, resources and prompts.", "MCP 도구, 리소스, 프롬프트.", "MCP 工具、資源同提示。"]],
+    ["src/wallet.rs", ["Mnemonic to ML-DSA-87 keys, wallet index, sign, verify.", "니모닉에서 ML-DSA-87 키로, 지갑 인덱스, 서명, 검증.", "助記詞變 ML-DSA-87 鑰匙、錢包索引、簽署、驗證。"]],
+    ["src/envelope.rs", ["Hybrid envelope: secp256k1 ECDH + ML-KEM-1024.", "하이브리드 봉투: secp256k1 ECDH + ML-KEM-1024.", "混合信封：secp256k1 ECDH + ML-KEM-1024。"]],
+    ["src/channel/", ["The post-quantum channel: handshake, record layer, identity.", "양자내성 채널: 핸드셰이크, 레코드 계층, 신원.", "後量子通道：握手、記錄層、身份。"]],
+    ["src/attacks.rs", ["The attack demos behind crack_run.", "crack_run 뒤의 공격 데모.", "crack_run 背後嘅攻擊示範。"]],
+    ["src/store.rs", ["Wallet and identity files in ~/.postquantumstudy.", "~/.postquantumstudy 의 지갑과 신원 파일.", "~/.postquantumstudy 入面嘅錢包同身份檔案。"]],
+    ["src/install.rs", ["Registers the program with Claude Code, prints sample prompts.", "프로그램을 Claude Code에 등록하고 샘플 프롬프트를 출력.", "將程式登記落 Claude Code，印出示範提示。"]],
+    ["tests/", ["Install test and the search for leaked secrets.", "설치 테스트와 비밀값 누출 검사.", "安裝測試同洩漏秘密嘅搜查。"]],
+  ]],
+  ["cli/", ["the test client: pq-cli", "테스트 클라이언트: pq-cli", "測試客戶端：pq-cli"], [
+    ["src/client.rs", ["MCP client over stdio, HTTP and the PQ channel.", "stdio, HTTP, PQ 채널용 MCP 클라이언트.", "經 stdio、HTTP 同 PQ 通道嘅 MCP 客戶端。"]],
+    ["src/chat.rs", ["Chat mode: a model (xAI, Anthropic, OpenAI, Meta) calls the tools.", "채팅 모드: 모델(xAI, Anthropic, OpenAI, Meta)이 도구를 호출.", "聊天模式：模型（xAI、Anthropic、OpenAI、Meta）呼叫工具。"]],
+    ["src/selftest.rs", ["The 47-point MCP self-test.", "47개 항목 MCP 자가 점검.", "47 項 MCP 自我測試。"]],
+    ["tests/", ["End-to-end tests against the real programs.", "실제 프로그램을 상대로 한 종단 간 테스트.", "對住真程式做嘅端到端測試。"]],
+  ]],
+  ["web/", ["the web console: pq-web", "웹 콘솔: pq-web", "網頁控制台：pq-web"], [
+    ["src/main.rs", ["Rust backend: serves the page, is its MCP client, runs live attacks.", "Rust 백엔드: 페이지 제공, MCP 클라이언트 역할, 실제 공격 실행.", "Rust 後端：提供網頁、做 MCP 客戶端、執行實時攻擊。"]],
+    ["frontend/src/", ["The page's logic in Rust (WebAssembly): main.rs, i18n.rs, md.rs.", "페이지 로직(Rust, WebAssembly): main.rs, i18n.rs, md.rs.", "網頁邏輯（Rust、WebAssembly）：main.rs、i18n.rs、md.rs。"]],
+    ["frontend/viz.js", ["The visual layer: three.js scenes and Motion tweens.", "시각 계층: three.js 장면과 Motion 트윈.", "視覺層：three.js 場景同 Motion 補間。"]],
+    ["frontend/index.html", ["Markup and styles.", "마크업과 스타일.", "標記同樣式。"]],
+    ["tests/api.rs", ["Backend tests.", "백엔드 테스트.", "後端測試。"]],
+    ["autotest.sh", ["Drives the real page in a headless browser.", "헤드리스 브라우저로 실제 페이지를 구동.", "用無頭瀏覽器操作真網頁。"]],
+  ]],
+  ["docs/", ["written first", "먼저 작성한 문서", "最先寫嘅文件"], [
+    ["SPEC.md", ["Threat model, protocol, test list, commit plan.", "위협 모델, 프로토콜, 테스트 목록, 커밋 계획.", "威脅模型、協定、測試清單、提交計劃。"]],
+    ["WORKLOG.md", ["What was done, what failed, what was decided.", "한 일, 실패한 것, 결정한 것.", "做咗咩、邊度失敗、決定咗咩。"]],
+    ["architecture.html", ["This page.", "이 페이지.", "呢一頁。"]],
+  ]],
+  ["./", ["project root", "프로젝트 루트", "項目根目錄"], [
+    ["Makefile", ["Every recipe below.", "아래의 모든 레시피.", "下面所有做法。"]],
+    ["supervisord.conf", ["Supervisor keeps the server running for make start.", "make start 로 띄운 서버를 Supervisor가 관리.", "Supervisor 負責管住 make start 開嘅伺服器。"]],
+    ["README.md", ["How to run and use it.", "실행과 사용 방법.", "點樣執行同使用。"]],
+    ["SECURITY.md", ["Threat model, the ten assumptions, known limits.", "위협 모델, 가정 열 가지, 알려진 한계.", "威脅模型、十項假設、已知限制。"]],
+  ]],
+];
+const RECIPES = [
+  ["make start", ["Start the MCP server and the web backend in the background.", "MCP 서버와 웹 백엔드를 백그라운드로 시작.", "喺背景啟動 MCP 伺服器同網頁後端。"]],
+  ["make stop", ["Stop everything make start started.", "make start 가 띄운 것을 모두 정지.", "停晒 make start 開嘅嘢。"]],
+  ["make status", ["Is it running?", "실행 중인지 확인.", "睇下係咪運行緊。"]],
+  ["make install", ["Build pqmcp and register it with Claude Code.", "pqmcp 를 빌드해 Claude Code에 등록.", "編譯 pqmcp 並登記落 Claude Code。"]],
+  ["make uninstall", ["Remove it from Claude Code. Wallets are kept.", "Claude Code에서 제거. 지갑은 유지.", "由 Claude Code 移除。錢包保留。"]],
+  ["make cli", ["Chat with a model that calls the tools.", "도구를 호출하는 모델과 채팅.", "同會呼叫工具嘅模型傾偈。"]],
+  ["make crack", ["Run the attack demos in the terminal.", "터미널에서 공격 데모 실행.", "喺終端機執行攻擊示範。"]],
+  ["make demo", ["One full run: create a wallet, sign, verify.", "전체 실행 한 번: 지갑 생성, 서명, 검증.", "完整行一次：開錢包、簽署、驗證。"]],
+  ["make check", ["Format, lint and every test.", "포맷, 린트, 모든 테스트.", "格式、lint 同所有測試。"]],
+  ["make web-autotest", ["Test the real web page in a headless browser.", "헤드리스 브라우저로 실제 웹 페이지 테스트.", "用無頭瀏覽器測試真網頁。"]],
+];
+
 const NS = "http://www.w3.org/2000/svg";
 const el = (tag, attrs = {}, text) => {
   const e = document.createElementNS(NS, tag);
@@ -506,6 +601,49 @@ function drawSeq() {
   document.getElementById("next").disabled = step === f.steps.length - 1;
 }
 
+let folder = 0;
+function drawTree() {
+  const folders = document.getElementById("folders");
+  folders.replaceChildren();
+  TREE.forEach(([path, summary], i) => {
+    const b = document.createElement("button");
+    b.setAttribute("aria-pressed", i === folder);
+    b.innerHTML = `<b>${esc(path)}</b><small>${esc(tr(summary))}</small>`;
+    b.addEventListener("click", () => { folder = i; drawTree(); });
+    folders.append(b);
+  });
+  document.getElementById("files").innerHTML = TREE[folder][2]
+    .map(([file, what]) => `<li><code>${esc(file)}</code><span>${esc(tr(what))}</span></li>`).join("");
+}
+
+async function copyText(text) {
+  try {
+    if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(text); return true; }
+  } catch (_) { /* try the older way */ }
+  try {
+    const area = document.createElement("textarea");
+    area.value = text; area.style.cssText = "position:fixed;left:-9999px;opacity:0";
+    document.body.append(area); area.select();
+    const ok = document.execCommand("copy"); area.remove(); return ok;
+  } catch (_) { return false; }
+}
+
+function drawRecipes() {
+  const table = document.getElementById("recipes");
+  table.replaceChildren();
+  for (const [command, what] of RECIPES) {
+    const row = table.insertRow();
+    row.insertCell().innerHTML = `<code>${esc(command)}</code>`;
+    row.insertCell().textContent = tr(what);
+    const b = document.createElement("button");
+    b.textContent = ui("copy");
+    b.addEventListener("click", async () => {
+      if (await copyText(command)) { b.textContent = ui("copied"); setTimeout(() => { b.textContent = ui("copy"); }, 1400); }
+    });
+    row.insertCell().append(b);
+  }
+}
+
 function stop() {
   clearInterval(timer); timer = null;
   document.getElementById("play").textContent = ui("b.play");
@@ -528,7 +666,7 @@ function applyLang() {
   for (const e of document.querySelectorAll("[data-t]")) e.textContent = ui(e.dataset.t);
   for (const b of document.querySelectorAll("[data-lang]")) b.setAttribute("aria-pressed", b.dataset.lang === LANGS[lang]);
   if (timer) document.getElementById("play").textContent = ui("b.stop");
-  drawArch(); drawDetail(); drawTabs(); drawSeq();
+  drawArch(); drawDetail(); drawTabs(); drawSeq(); drawTree(); drawRecipes();
 }
 
 for (const b of document.querySelectorAll("[data-lang]")) {
@@ -549,6 +687,10 @@ document.addEventListener("keydown", (e) => {
 
 lang = detectLang();
 applyLang();
+window.addEventListener("hashchange", () => {
+  const hash = location.hash.slice(1);
+  if (LANGS.includes(hash)) { lang = LANGS.indexOf(hash); applyLang(); }
+});
 </script>
 </body>
 </html>
