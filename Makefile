@@ -86,7 +86,7 @@ status: ## Is the web console running?
 	fi
 
 mcp: build ## Run the MCP server: HTTP on 127.0.0.1:8787/mcp, PQ channel on 127.0.0.1:8788
-	cargo run -q -p pq-mcp -- serve
+	cargo run -q -p pq-mcp -- $(ALLOW_HOST_ARGS) serve --http-addr $(MCP_HTTP_ADDR) --pq-addr $(MCP_PQ_ADDR)
 
 cli: build ## Chat with a model that uses the MCP tools (XAI_API_KEY, ANTHROPIC_API_KEY, OPENAI_API_KEY or MUSE_API_KEY)
 	@target/debug/pq-cli chat $(ARGS)
@@ -119,7 +119,7 @@ selftest: build ## 47-point conformance check over stdio
 	cargo run -q -p pq-cli -- selftest
 
 serve: build ## Run the MCP server: HTTP on :8787 and the PQ channel on :8788
-	cargo run -q -p pq-mcp -- serve
+	cargo run -q -p pq-mcp -- $(ALLOW_HOST_ARGS) serve --http-addr $(MCP_HTTP_ADDR) --pq-addr $(MCP_PQ_ADDR)
 
 web-build: ## Build the Rust/WASM frontend (needs trunk and the wasm32 target)
 	cd web/frontend && trunk build --release
