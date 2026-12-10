@@ -5,12 +5,20 @@ CHROME ?= /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  make %-14s %s\n", $$1, $$2}'
+	@echo ""
+	@echo "Variables (make start BIND=127.0.0.1 ...):"
+	@echo "  BIND           address to listen on (default 0.0.0.0; 127.0.0.1 keeps it to this machine)"
+	@echo "  WEB_PORT       web console port (8080)        MCP_HTTP_PORT  MCP over HTTP (8787)        MCP_PQ_PORT  PQ channel (8788)"
+	@echo "  EXTRA_HOSTS    more names or addresses this machine answers to, besides loopback and Tailscale (e.g. a LAN address)"
+	@echo "  SCOPE          where make install registers: local (default), user or project"
+	@echo "  ARGS           arguments for make cli, e.g. ARGS=\"-p xai 'create a wallet'\""
+	@echo "  CHROME         browser used by make web-autotest"
 
 install: ## Build the server, register it with Claude Code, and print sample prompts (SCOPE=local|user|project)
 	cargo build --release -p pq-mcp --bin pqmcp
 	@target/release/pqmcp install --scope $(or $(SCOPE),local)
 
-uninstall: ## Unregister from Claude Code and delete the installed copy (wallets are kept)
+uninstall: ## Unregister from Claude Code and delete the installed copy; wallets are kept (use the same SCOPE= you installed with)
 	@target/release/pqmcp uninstall --scope $(or $(SCOPE),local)
 
 RUN := .run
@@ -43,11 +51,17 @@ $(SUPERVISOR)/supervisord:
 	$(RUN)/venv/bin/pip install --quiet supervisor
 
 start: build web-build $(SUPERVISOR)/supervisord ## Start the MCP server and the web backend in the background, on 0.0.0.0 (BIND=127.0.0.1 for local only); prints local and Tailscale URLs
+	@# Supervisor reads addresses and options once, when it starts. So a
+	@# second `make start` always begins from a clean stop: new settings and
+	@# freshly built binaries take effect, and what is printed below is true.
 	@if $(SUPERVISORCTL) pid >/dev/null 2>&1; then \
-	  $(SUPERVISORCTL) start pq-web >/dev/null; \
-	else \
-	  $(SUPERVISOR_ENV) $(SUPERVISOR)/supervisord -c supervisord.conf; \
+	  echo "already running: restarting with the current settings"; \
+	  $(SUPERVISORCTL) shutdown >/dev/null; \
+	  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do \
+	    $(SUPERVISORCTL) pid >/dev/null 2>&1 || break; sleep 0.5; \
+	  done; \
 	fi
+	@$(SUPERVISOR_ENV) $(SUPERVISOR)/supervisord -c supervisord.conf
 	@for i in 1 2 3 4 5 6 7 8 9 10; do \
 	  $(SUPERVISORCTL) status pq-web | grep -q RUNNING && break; sleep 0.5; \
 	done; \
@@ -86,7 +100,8 @@ status: ## Is the web console running?
 	  echo "not running"; \
 	fi
 
-mcp: build ## Run the MCP server: HTTP on 127.0.0.1:8787/mcp, PQ channel on 127.0.0.1:8788
+mcp: build ## Run only the MCP server, in the foreground: HTTP :8787/mcp and PQ channel :8788, on 0.0.0.0 with no login (BIND=127.0.0.1 for local only)
+	@if [ "$(BIND)" != "127.0.0.1" ]; then echo "WARNING: listening on $(BIND) with no login. Anyone who can reach ports $(MCP_HTTP_PORT) and $(MCP_PQ_PORT) can use the wallets. Local only: make mcp BIND=127.0.0.1"; fi
 	cargo run -q -p pq-mcp -- $(ALLOW_HOST_ARGS) serve --http-addr $(MCP_HTTP_ADDR) --pq-addr $(MCP_PQ_ADDR)
 
 cli: build ## Chat with a model that uses the MCP tools (XAI_API_KEY, ANTHROPIC_API_KEY, OPENAI_API_KEY or MUSE_API_KEY)
@@ -95,8 +110,9 @@ cli: build ## Chat with a model that uses the MCP tools (XAI_API_KEY, ANTHROPIC_
 build: ## Build server, CLI and web backend
 	cargo build --workspace
 
-test: ## Run every test (unit + end to end against the real binaries)
+test: ## Run every Rust test (unit + end to end against the real binaries, and the frontend's unit tests)
 	cargo test --workspace
+	cd web/frontend && cargo test
 
 check: ## Quality gates: fmt, clippy -D warnings, tests
 	cargo fmt --all --check
@@ -119,13 +135,12 @@ crack: build ## Crack demos through the crack_run tool (in-process target)
 selftest: build ## 47-point conformance check over stdio
 	cargo run -q -p pq-cli -- selftest
 
-serve: build ## Run the MCP server: HTTP on :8787 and the PQ channel on :8788
-	cargo run -q -p pq-mcp -- $(ALLOW_HOST_ARGS) serve --http-addr $(MCP_HTTP_ADDR) --pq-addr $(MCP_PQ_ADDR)
+serve: mcp ## Same as `make mcp`
 
 web-build: ## Build the Rust/WASM frontend (needs trunk and the wasm32 target)
 	cd web/frontend && trunk build --release
 
-web: build web-build ## Web UI at http://127.0.0.1:8080 (starts its own MCP server)
+web: build web-build ## Web console in the foreground, this machine only, no Supervisor (MCP server on random ports)
 	cargo run -q -p pq-web
 
 web-autotest: build web-build ## Drive the real page in headless Chrome and print its report
