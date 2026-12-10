@@ -545,7 +545,7 @@ fn load_frame(page: &str) {
         return;
     };
     let src = format!(
-        "{file}?theme={}#{}",
+        "{file}?embed=1&theme={}#{}",
         pref("theme"),
         i18n::LANGS[LANG.get()].0
     );
@@ -1715,7 +1715,7 @@ async fn autotest() {
     let served = fetch_text("architecture.html").await.unwrap_or_default();
     check(
         "architecture document is served and framed",
-        src == "architecture.html?theme=dark#en"
+        src == "architecture.html?embed=1&theme=dark#en"
             && served.contains("id=\"arch\"")
             && served.contains("id=\"seq\""),
         format!("{src}, {} bytes", served.len()),
@@ -1725,7 +1725,7 @@ async fn autotest() {
     check(
         "quantum-safety explainer is on the first page",
         el("why-frame-home").get_attribute("src").as_deref()
-            == Some("post-quantum.html?theme=dark#en"),
+            == Some("post-quantum.html?embed=1&theme=dark#en"),
         el("why-frame-home")
             .get_attribute("src")
             .unwrap_or_default(),
@@ -1735,7 +1735,7 @@ async fn autotest() {
     let served = fetch_text("post-quantum.html").await.unwrap_or_default();
     check(
         "quantum-safety explainer is served and framed",
-        src == "post-quantum.html?theme=dark#en"
+        src == "post-quantum.html?embed=1&theme=dark#en"
             && served.contains("id=\"lwe-eq\"")
             && served.contains("id=\"kem-eq\""),
         format!("{src}, {} bytes", served.len()),

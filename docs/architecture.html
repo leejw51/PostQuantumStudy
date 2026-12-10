@@ -121,6 +121,8 @@
   .recipes td:last-child { width: 1%; }
   .recipes td:nth-child(2) { color: var(--soft); }
   .recipes button { font: 12px var(--sans); cursor: pointer; padding: 4px 10px; border-radius: 7px; border: 1px solid var(--line2); background: var(--raised); color: var(--text); min-width: 64px; }
+  :root[data-embed] header { display: none; }
+  :root[data-embed] main { padding-top: 8px; }
   footer { margin-top: 48px; color: var(--muted); font-size: 13px; }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
@@ -694,6 +696,7 @@ document.addEventListener("keydown", (e) => {
 });
 
 // The web console passes its theme along; on its own the page follows the system.
+if (new URLSearchParams(location.search).get("embed")) document.documentElement.dataset.embed = "1";
 const theme = new URLSearchParams(location.search).get("theme");
 if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
 lang = detectLang();

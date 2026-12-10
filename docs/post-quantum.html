@@ -72,6 +72,9 @@
   ol.steps li:last-child { border-bottom: 0; }
   ol.steps li::before { content: counter(s); position: absolute; left: 0; top: 10px; width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center; font: 600 12px var(--mono); color: var(--on); background: var(--mint); }
   ol.steps li b { color: var(--text); }
+  :root[data-embed] header { display: none; }
+  :root[data-embed] main { padding-top: 8px; }
+  :root[data-embed] .lead { margin-top: 0; }
   footer { margin-top: 44px; color: var(--muted); font-size: 13px; }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
@@ -93,6 +96,21 @@
   <h2 data-t="h2"></h2>
   <p data-t="p2a"></p>
   <div class="formula"><u>b</u> = A · <b>s</b> + <i>e</i>   (mod q)</div>
+  <p data-t="ps1"></p>
+  <div class="card">
+    <h3 data-t="sh.title"></h3>
+    <p data-t="sh.help"></p>
+    <div class="tabs" id="sets" role="tablist"></div>
+    <div style="overflow-x:auto"><table id="shapes"></table></div>
+    <div class="ctl"><button class="btn" id="sh-new" data-t="again"></button><span class="mono" id="sh-count" style="color:var(--muted)"></span></div>
+    <div class="formula" id="sh-eq"></div>
+    <p id="sh-bytes"></p>
+  </div>
+  <div class="two">
+    <div class="card"><h3 data-t="sh.int"></h3><p data-t="sh.int.d"></p></div>
+    <div class="card"><h3 data-t="sh.mul"></h3><p data-t="sh.mul.d"></p></div>
+  </div>
+
   <p data-t="p2b"></p>
   <div class="card">
     <h3 data-t="lwe.title"></h3>
@@ -108,22 +126,6 @@
     <p class="verdict" id="lwe-verdict" aria-live="polite"></p>
   </div>
   <p data-t="p2c"></p>
-
-  <h2 data-t="hs"></h2>
-  <p data-t="ps1"></p>
-  <div class="card">
-    <h3 data-t="sh.title"></h3>
-    <p data-t="sh.help"></p>
-    <div class="tabs" id="sets" role="tablist"></div>
-    <div style="overflow-x:auto"><table id="shapes"></table></div>
-    <div class="ctl"><button class="btn" id="sh-new" data-t="again"></button><span class="mono" id="sh-count" style="color:var(--muted)"></span></div>
-    <div class="formula" id="sh-eq"></div>
-    <p id="sh-bytes"></p>
-  </div>
-  <div class="two">
-    <div class="card"><h3 data-t="sh.int"></h3><p data-t="sh.int.d"></p></div>
-    <div class="card"><h3 data-t="sh.mul"></h3><p data-t="sh.mul.d"></p></div>
-  </div>
 
   <h2 data-t="h3"></h2>
   <p data-t="p3a"></p>
@@ -191,9 +193,9 @@ const T = {
     "공개 행렬 **A**, 비밀 벡터 **s**, 작은 무작위 오차 **e**를 준비합니다. A와 b를 공개해도 비밀은 드러나지 않습니다:",
     "攞一個公開矩陣 **A**、一個秘密向量 **s**，同一個細細嘅隨機誤差 **e**。公開 A 同 b，秘密都唔會洩漏："],
   "p2b": [
-    "Without the error this is school algebra: solve the equations and read off s. The error is what makes it hard. Try it.",
-    "오차가 없으면 학교에서 배운 연립방정식입니다. 풀면 s가 나옵니다. 어렵게 만드는 것은 오차입니다. 직접 해 보세요.",
-    "冇誤差嘅話就係中學代數：解方程就得出 s。難就難在個誤差。試下。"],
+    "Now a version small enough to solve by hand. Without the error this is school algebra: solve the equations and read off s. The error is what makes it hard. Try it.",
+    "이번에는 손으로 풀 수 있을 만큼 작은 버전입니다. 오차가 없으면 학교에서 배운 연립방정식입니다. 풀면 s가 나옵니다. 어렵게 만드는 것은 오차입니다. 직접 해 보세요.",
+    "而家睇一個細到可以用手計嘅版本。冇誤差嘅話就係中學代數：解方程就得出 s。難就難在個誤差。試下。"],
   "lwe.title": ["Try it: the attacker solves the equations", "해 보기: 공격자가 방정식을 푼다", "試下：攻擊者解方程"],
   "lwe.help": [
     "Three equations in two unknowns, mod 97. The attacker solves the first two exactly, then checks the answer against the third. Raise the noise and watch.",
@@ -548,6 +550,7 @@ document.getElementById("kem-new").addEventListener("click", () => { newKem(); d
 for (const b of document.querySelectorAll("[data-bit]")) b.addEventListener("click", () => { bit = Number(b.dataset.bit); drawKem(); });
 window.addEventListener("hashchange", () => { const h = location.hash.slice(1); if (LANGS.includes(h)) { lang = LANGS.indexOf(h); applyLang(); } });
 
+if (new URLSearchParams(location.search).get("embed")) document.documentElement.dataset.embed = "1";
 const theme = new URLSearchParams(location.search).get("theme");
 if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
 newLwe(); newKem(); newShapes();
