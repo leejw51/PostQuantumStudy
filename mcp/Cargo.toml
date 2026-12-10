@@ -12,11 +12,16 @@ name = "pq_mcp"
 name = "pq-mcp"
 path = "src/main.rs"
 
+# The same program under the name it is installed as.
+[[bin]]
+name = "pqmcp"
+path = "src/bin/pqmcp.rs"
+
 [dependencies]
 # Post-quantum core (same crate versions as the test-quantum project it came from).
 ml-dsa = { version = "0.1.2", default-features = false, features = ["alloc", "zeroize"] }
 ml-kem = { version = "0.3", features = ["zeroize"] }
-bip39 = { version = "3", default-features = false, features = ["std"] }
+bip39 = { version = "3", default-features = false, features = ["std", "zeroize"] }
 sha3 = "0.12"
 k256 = { version = "0.13", default-features = false, features = ["ecdh", "arithmetic", "std"] }
 hkdf = "0.12"
@@ -30,7 +35,7 @@ hex.workspace = true
 x25519-dalek = { version = "2", features = ["static_secrets", "zeroize"] }
 ed25519-dalek = { version = "2", features = ["zeroize"] }
 sha3-kdf = { package = "sha3", version = "0.10" }
-zeroize = "1"
+zeroize = { version = "1", features = ["serde"] }
 subtle = "2"
 thiserror = "2"
 

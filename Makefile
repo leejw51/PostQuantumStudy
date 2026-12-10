@@ -1,10 +1,17 @@
 .DEFAULT_GOAL := help
-.PHONY: help start end mcp cli build test check fmt demo crack selftest serve web web-build web-autotest assets clean
+.PHONY: help install uninstall start end mcp cli build test check fmt demo crack selftest serve web web-build web-autotest assets clean
 
 CHROME ?= /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  make %-14s %s\n", $$1, $$2}'
+
+install: ## Build the server, register it with Claude Code, and print sample prompts (SCOPE=local|user|project)
+	cargo build --release -p pq-mcp --bin pqmcp
+	@target/release/pqmcp install --scope $(or $(SCOPE),local)
+
+uninstall: ## Unregister from Claude Code and delete the installed copy (wallets are kept)
+	@target/release/pqmcp uninstall --scope $(or $(SCOPE),local)
 
 RUN := .run
 WEB_ADDR ?= 127.0.0.1:8080

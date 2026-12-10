@@ -3,8 +3,10 @@
 
 pub mod attacks;
 pub mod channel;
+pub mod cli;
 pub mod docs;
 pub mod envelope;
+pub mod install;
 pub mod server;
 pub mod store;
 pub mod transports;
