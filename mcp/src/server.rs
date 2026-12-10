@@ -1,0 +1,1128 @@
+//! The MCP handler: tools, resources, prompts, completion, logging,
+//! progress, pagination and subscriptions. Transport independent; see
+//! `transports.rs` for stdio, HTTP and the PQ channel.
+
+// Logging and resources/subscribe are deprecated in MCP 2026-07-28 but are
+// part of 2025-11-25 and earlier, which most clients still speak.
+#![allow(deprecated)]
+
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Arc, Mutex,
+};
+
+use rmcp::{
+    model::*,
+    service::{RequestContext, SubscriptionContext, SubscriptionSink},
+    ErrorData as McpError, Peer, RoleServer, ServerHandler,
+};
+use serde_json::{json, Map, Value};
+
+use crate::{attacks, channel, docs, envelope, store::Store, wallet};
+
+/// How a session reaches the server; reported by `pq_info`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransportKind {
+    Stdio,
+    Http,
+    PqChannel,
+}
+
+impl TransportKind {
+    fn describe(self) -> (&'static str, &'static str) {
+        match self {
+            TransportKind::Stdio => (
+                "stdio",
+                "none: plaintext over a local pipe (assumption A3)",
+            ),
+            TransportKind::Http => (
+                "streamable-http",
+                "none: plaintext HTTP, loopback only, Host/Origin checked",
+            ),
+            TransportKind::PqChannel => (
+                "pq-channel",
+                "X25519+ML-KEM-768 key agreement, Ed25519+ML-DSA-65 server signature, ChaCha20-Poly1305 records",
+            ),
+        }
+    }
+}
+
+enum Subscriber {
+    /// `resources/subscribe` (protocol 2025-11-25 and earlier).
+    Legacy {
+        session: u64,
+        uri: String,
+        peer: Peer<RoleServer>,
+    },
+    /// `subscriptions/listen` (protocol 2026-07-28).
+    Sink { id: u64, sink: SubscriptionSink },
+}
+
+/// State shared by every session of one server process.
+pub struct App {
+    pub store: Store,
+    pub page_size: usize,
+    /// A9: when set, only these tools are listed and callable.
+    pub allowed_tools: Option<Vec<String>>,
+    /// Fingerprint of the server's channel identity, if it has one.
+    pub server_fingerprint: Option<String>,
+    subscribers: Mutex<Vec<Subscriber>>,
+    peers: Mutex<Vec<(u64, Peer<RoleServer>)>>,
+    next_id: AtomicU64,
+}
+
+impl App {
+    pub fn new(store: Store) -> Self {
+        Self {
+            store,
+            page_size: 50,
+            allowed_tools: None,
+            server_fingerprint: None,
+            subscribers: Mutex::new(Vec::new()),
+            peers: Mutex::new(Vec::new()),
+            next_id: AtomicU64::new(1),
+        }
+    }
+
+    fn next_id(&self) -> u64 {
+        self.next_id.fetch_add(1, Ordering::Relaxed)
+    }
+
+    fn tool_allowed(&self, name: &str) -> bool {
+        self.allowed_tools
+            .as_ref()
+            .is_none_or(|list| list.iter().any(|t| t == name))
+    }
+
+    /// Tell subscribers that the wallet set (and `uri`, if given) changed.
+    async fn wallets_changed(&self, uri: Option<String>) {
+        let uris: Vec<String> = std::iter::once(WALLETS_URI.to_string())
+            .chain(uri)
+            .collect();
+        enum Target {
+            Peer(Peer<RoleServer>, Option<String>),
+            Sink(SubscriptionSink),
+        }
+        let mut targets = Vec::new();
+        if let (Ok(subs), Ok(mut peers)) = (self.subscribers.lock(), self.peers.lock()) {
+            peers.retain(|(_, p)| !p.is_transport_closed());
+            targets.extend(peers.iter().map(|(_, p)| Target::Peer(p.clone(), None)));
+            for sub in subs.iter() {
+                match sub {
+                    Subscriber::Legacy { uri, peer, .. } if uris.contains(uri) => {
+                        targets.push(Target::Peer(peer.clone(), Some(uri.clone())))
+                    }
+                    Subscriber::Legacy { .. } => {}
+                    Subscriber::Sink { sink, .. } => targets.push(Target::Sink(sink.clone())),
+                }
+            }
+        }
+        for target in targets {
+            match target {
+                Target::Peer(peer, None) => {
+                    let _ = peer.notify_resource_list_changed().await;
+                }
+                Target::Peer(peer, Some(uri)) => {
+                    let _ = peer
+                        .notify_resource_updated(ResourceUpdatedNotificationParam::new(uri))
+                        .await;
+                }
+                Target::Sink(sink) => {
+                    // The sink drops whatever the client did not ask for.
+                    let _ = sink.notify_resource_list_changed().await;
+                    for uri in &uris {
+                        let _ = sink.notify_resource_updated(uri.clone()).await;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// One MCP session.
+pub struct PqServer {
+    app: Arc<App>,
+    session: u64,
+    transport: TransportKind,
+    level: Mutex<LoggingLevel>,
+}
+
+impl PqServer {
+    pub fn new(app: Arc<App>, transport: TransportKind) -> Self {
+        let session = app.next_id();
+        Self {
+            app,
+            session,
+            transport,
+            level: Mutex::new(LoggingLevel::Info),
+        }
+    }
+
+    async fn log(&self, peer: &Peer<RoleServer>, level: LoggingLevel, data: Value) {
+        let min = self.level.lock().map(|l| *l).unwrap_or(LoggingLevel::Info);
+        if level_rank(level) >= level_rank(min) {
+            let _ = peer
+                .notify_logging_message(
+                    LoggingMessageNotificationParam::new(level, data).with_logger("pq-mcp"),
+                )
+                .await;
+        }
+    }
+}
+
+fn level_rank(level: LoggingLevel) -> u8 {
+    match level {
+        LoggingLevel::Debug => 0,
+        LoggingLevel::Info => 1,
+        LoggingLevel::Notice => 2,
+        LoggingLevel::Warning => 3,
+        LoggingLevel::Error => 4,
+        LoggingLevel::Critical => 5,
+        LoggingLevel::Alert => 6,
+        LoggingLevel::Emergency => 7,
+    }
+}
+
+// ---------------------------------------------------------------- tools --
+
+pub const WALLETS_URI: &str = "pq://wallets";
+pub const INFO_URI: &str = "pq://info";
+pub const SECURITY_URI: &str = "pq://security/assumptions";
+pub const SPEC_URI: &str = "pq://spec";
+pub const WALLET_URI_PREFIX: &str = "pq://wallet/";
+
+fn object(value: Value) -> Arc<JsonObject> {
+    match value {
+        Value::Object(map) => Arc::new(map),
+        _ => Arc::new(Map::new()),
+    }
+}
+
+fn schema(properties: Value, required: &[&str]) -> Arc<JsonObject> {
+    object(json!({
+        "type": "object",
+        "properties": properties,
+        "required": required,
+        "additionalProperties": false,
+    }))
+}
+
+fn tool(
+    name: &'static str,
+    title: &str,
+    description: &'static str,
+    input: Arc<JsonObject>,
+    annotations: ToolAnnotations,
+) -> Tool {
+    Tool::new(name, description, input)
+        .with_title(title)
+        .with_raw_output_schema(object(json!({ "type": "object" })))
+        .with_annotations(annotations)
+}
+
+fn read_only() -> ToolAnnotations {
+    ToolAnnotations::new()
+        .read_only(true)
+        .idempotent(true)
+        .open_world(false)
+}
+
+fn writes(destructive: bool) -> ToolAnnotations {
+    ToolAnnotations::new()
+        .read_only(false)
+        .destructive(destructive)
+        .open_world(false)
+}
+
+/// Every tool the server knows, in listing order.
+pub fn all_tools() -> Vec<Tool> {
+    let wallet_ref = json!({ "type": "string", "description": "Wallet address (0x...) or label" });
+    let message = json!({ "type": "string", "description": "UTF-8 message" });
+    let hex = |what: &str| json!({ "type": "string", "description": format!("{what}, hex (0x optional)") });
+    let sign_schema = || {
+        schema(
+            json!({ "wallet": wallet_ref, "message": message }),
+            &["wallet", "message"],
+        )
+    };
+    let verify_schema = || {
+        schema(
+            json!({
+                "public_key": hex("ML-DSA-87 public key (2592 bytes)"),
+                "message": message,
+                "signature": hex("ML-DSA-87 signature (4627 bytes)"),
+                "address": { "type": "string", "description": "Optional claimed address; checked against the public key" },
+            }),
+            &["public_key", "message", "signature"],
+        )
+    };
+    vec![
+        tool(
+            "pq_info",
+            "Algorithms and parameters",
+            "Algorithms, parameter sizes and protocol version of this server, and how the current session is protected.",
+            schema(json!({}), &[]),
+            read_only(),
+        ),
+        tool(
+            "chain_note",
+            "Layer 1 and quantum computers",
+            "Short note on which layer 1 primitives are quantum-vulnerable (ECDSA, EdDSA, BLS) and the post-quantum replacements (ML-DSA, Falcon, SLH-DSA).",
+            schema(json!({}), &[]),
+            read_only(),
+        ),
+        tool(
+            "wallet_create",
+            "Create a random wallet",
+            "Create a random ML-DSA-87 wallet (24-word BIP-39 mnemonic) and persist it. Returns the address and public keys; the mnemonic is NOT returned.",
+            schema(json!({ "label": { "type": "string", "description": "Optional unique label, 1-64 characters" } }), &[]),
+            writes(false),
+        ),
+        tool(
+            "wallet_import",
+            "Import a wallet",
+            "Restore a wallet from a 24-word BIP-39 mnemonic and persist it.",
+            schema(
+                json!({
+                    "mnemonic": { "type": "string", "description": "BIP-39 mnemonic phrase" },
+                    "label": { "type": "string" },
+                }),
+                &["mnemonic"],
+            ),
+            writes(false),
+        ),
+        tool(
+            "wallet_list",
+            "List wallets",
+            "List persisted wallets (address, label, creation time).",
+            schema(json!({}), &[]),
+            read_only(),
+        ),
+        tool(
+            "wallet_get",
+            "Show a wallet",
+            "Public details of one wallet: address, ML-DSA-87 public key, public encryption key.",
+            schema(json!({ "wallet": wallet_ref }), &["wallet"]),
+            read_only(),
+        ),
+        tool(
+            "wallet_export_mnemonic",
+            "Export a mnemonic (secret)",
+            "Return the wallet's secret mnemonic. Anyone holding it controls the wallet. Requires confirm=true.",
+            schema(
+                json!({ "wallet": wallet_ref, "confirm": { "type": "boolean", "description": "Must be true" } }),
+                &["wallet", "confirm"],
+            ),
+            read_only(),
+        ),
+        tool(
+            "wallet_delete",
+            "Delete a wallet",
+            "Delete a persisted wallet. Irreversible unless the mnemonic was exported.",
+            schema(json!({ "wallet": wallet_ref }), &["wallet"]),
+            writes(true),
+        ),
+        tool(
+            "sign_message",
+            "Sign a message",
+            "Sign a UTF-8 message with a wallet's ML-DSA-87 key (FIPS 204, deterministic, empty context). Returns a 4627-byte signature in hex.",
+            sign_schema(),
+            read_only(),
+        ),
+        tool(
+            "verify_message",
+            "Verify a signature",
+            "Verify an ML-DSA-87 signature. ML-DSA has no public key recovery, so the public key is an input; if an address is given, also check that the key hashes to it.",
+            verify_schema(),
+            read_only(),
+        ),
+        tool(
+            "pq_sign",
+            "Sign a message (alias)",
+            "Alias of sign_message.",
+            sign_schema(),
+            read_only(),
+        ),
+        tool(
+            "pq_verify",
+            "Verify a signature (alias)",
+            "Alias of verify_message.",
+            verify_schema(),
+            read_only(),
+        ),
+        tool(
+            "envelope_seal",
+            "Encrypt to a wallet",
+            "Encrypt a secret to a wallet with the hybrid envelope (secp256k1 ECDH + ML-KEM-1024, XChaCha20-Poly1305). Safe unless both key agreements are broken.",
+            schema(
+                json!({
+                    "recipient": { "type": "string", "description": "Wallet address or label, or a hex public encryption key (1601 bytes)" },
+                    "context": { "type": "string", "description": "Bound into the envelope; the same value is needed to open it" },
+                    "plaintext": { "type": "string", "description": "UTF-8 secret" },
+                }),
+                &["recipient", "context", "plaintext"],
+            ),
+            read_only(),
+        ),
+        tool(
+            "envelope_open",
+            "Decrypt with a wallet",
+            "Open a hybrid envelope with a persisted wallet.",
+            schema(
+                json!({ "wallet": wallet_ref, "context": { "type": "string" }, "envelope": hex("Envelope") }),
+                &["wallet", "context", "envelope"],
+            ),
+            read_only(),
+        ),
+        tool(
+            "crack_run",
+            "Crack a security assumption",
+            "Play the attacker against the post-quantum channel code: downgrade, mitm, replay, tamper, reorder, or classical (explained, not executed). 'all' runs every demo and reports progress.",
+            schema(
+                json!({ "demo": { "type": "string", "enum": crack_choices(), "description": "Which demo" } }),
+                &["demo"],
+            ),
+            read_only(),
+        ),
+    ]
+}
+
+fn crack_choices() -> Vec<&'static str> {
+    attacks::DEMOS.iter().copied().chain(["all"]).collect()
+}
+
+type Args = JsonObject;
+
+fn str_arg(args: &Args, key: &str) -> Result<String, String> {
+    match args.get(key) {
+        Some(Value::String(s)) => Ok(s.clone()),
+        Some(_) => Err(format!("argument {key:?} must be a string")),
+        None => Err(format!("missing required argument {key:?}")),
+    }
+}
+
+fn opt_str_arg(args: &Args, key: &str) -> Result<Option<String>, String> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => Ok(Some(s.clone())),
+        Some(_) => Err(format!("argument {key:?} must be a string")),
+    }
+}
+
+fn hex_arg(args: &Args, key: &str) -> Result<Vec<u8>, String> {
+    let s = str_arg(args, key)?;
+    let s = s.trim();
+    let s = s
+        .strip_prefix("0x")
+        .or_else(|| s.strip_prefix("0X"))
+        .unwrap_or(s);
+    hex::decode(s).map_err(|_| format!("argument {key:?} is not valid hex"))
+}
+
+fn check_known(args: &Args, tool: &Tool) -> Result<(), String> {
+    let known = tool
+        .input_schema
+        .get("properties")
+        .and_then(Value::as_object);
+    for key in args.keys() {
+        if !known.is_some_and(|k| k.contains_key(key)) {
+            return Err(format!("unknown argument {key:?}"));
+        }
+    }
+    Ok(())
+}
+
+impl PqServer {
+    fn pq_info(&self) -> Value {
+        let (transport, protection) = self.transport.describe();
+        json!({
+            "server": { "name": "pq-mcp", "version": env!("CARGO_PKG_VERSION") },
+            "mcp_protocol_versions": ProtocolVersion::KNOWN_VERSIONS.iter().map(|v| v.to_string()).collect::<Vec<_>>(),
+            "session": {
+                "transport": transport,
+                "protection": protection,
+                "post_quantum": self.transport == TransportKind::PqChannel,
+            },
+            "channel": {
+                "protocol_version": channel::VERSION,
+                "suite": "0x11 X25519+ML-KEM-768 / Ed25519+ML-DSA-65 / ChaCha20-Poly1305",
+                "key_agreement": { "classical": "X25519 (32 B)", "post_quantum": "ML-KEM-768, FIPS 203 (public key 1184 B, ciphertext 1088 B)" },
+                "authentication": {
+                    "classical": "Ed25519 (public key 32 B, signature 64 B)",
+                    "post_quantum": "ML-DSA-65, FIPS 204 (public key 1952 B, signature 3309 B)",
+                    "rule": "valid only if both verify",
+                },
+                "kdf": "HKDF-SHA3-256 over ss_mlkem || ss_x25519, bound to the transcript hash",
+                "aead": "ChaCha20-Poly1305, 256-bit key, nonce = 4 zero bytes || seq",
+                "max_frame_bytes": channel::MAX_FRAME,
+                "rekey_after_messages": channel::DEFAULT_REKEY_AFTER,
+                "server_fingerprint": self.app.server_fingerprint,
+            },
+            "wallet": {
+                "signature": "ML-DSA-87, FIPS 204, deterministic, empty context",
+                "public_key_bytes": wallet::PUBLIC_KEY_LEN,
+                "signature_bytes": wallet::SIGNATURE_LEN,
+                "mnemonic": "BIP-39, 24 words",
+                "address": "EIP-55( keccak256(public key)[12..32] )",
+                "envelope": "secp256k1 ECDH + ML-KEM-1024, HKDF-SHA256, XChaCha20-Poly1305",
+                "envelope_public_key_bytes": envelope::PUBLIC_BUNDLE_LEN,
+                "envelope_overhead_bytes": envelope::OVERHEAD,
+            },
+            "data_dir": self.app.store.dir().display().to_string(),
+        })
+    }
+
+    fn sign(&self, args: &Args) -> Result<Value, String> {
+        let record = self.app.store.find_wallet(&str_arg(args, "wallet")?)?;
+        let message = str_arg(args, "message")?;
+        let started = std::time::Instant::now();
+        let signature = record.wallet()?.sign(message.as_bytes());
+        Ok(json!({
+            "address": record.address,
+            "algorithm": "ML-DSA-87",
+            "message": message,
+            "signature": hex::encode(&signature),
+            "signature_bytes": signature.len(),
+            "public_key": record.public_key,
+            "sign_ms": started.elapsed().as_secs_f64() * 1000.0,
+        }))
+    }
+
+    fn verify(&self, args: &Args) -> Result<Value, String> {
+        let public_key = hex_arg(args, "public_key")?;
+        let signature = hex_arg(args, "signature")?;
+        let message = str_arg(args, "message")?;
+        let claimed = opt_str_arg(args, "address")?.filter(|a| !a.trim().is_empty());
+        let signature_valid = wallet::verify_signature(&public_key, message.as_bytes(), &signature);
+        let derived = wallet::address_from_public_key(&public_key).ok();
+        let address_matches = claimed
+            .as_deref()
+            .map(|a| wallet::address_matches(&public_key, a));
+        let mut problems = Vec::new();
+        if public_key.len() != wallet::PUBLIC_KEY_LEN {
+            problems.push(format!(
+                "public key is {} bytes, expected {}",
+                public_key.len(),
+                wallet::PUBLIC_KEY_LEN
+            ));
+        }
+        if signature.len() != wallet::SIGNATURE_LEN {
+            problems.push(format!(
+                "signature is {} bytes, expected {}",
+                signature.len(),
+                wallet::SIGNATURE_LEN
+            ));
+        }
+        Ok(json!({
+            "valid": signature_valid && address_matches.unwrap_or(true),
+            "signature_valid": signature_valid,
+            "address_matches": address_matches,
+            "derived_address": derived,
+            "claimed_address": claimed,
+            "problems": problems,
+        }))
+    }
+
+    async fn run_tool(
+        &self,
+        name: &str,
+        args: &Args,
+        context: &RequestContext<RoleServer>,
+    ) -> Result<Value, String> {
+        let store = &self.app.store;
+        match name {
+            "pq_info" => Ok(self.pq_info()),
+            "chain_note" => Ok(json!({ "format": "markdown", "note": docs::CHAIN_NOTE })),
+            "wallet_create" | "wallet_import" => {
+                let label = opt_str_arg(args, "label")?;
+                let wallet = if name == "wallet_create" {
+                    wallet::Wallet::random()?
+                } else {
+                    wallet::Wallet::from_mnemonic(&str_arg(args, "mnemonic")?)?
+                };
+                let record = store.add_wallet(&wallet, label.as_deref())?;
+                self.app
+                    .wallets_changed(Some(format!("{WALLET_URI_PREFIX}{}", record.address)))
+                    .await;
+                let mut out = record.public_json();
+                out["note"] = json!("The mnemonic is stored on disk and was not returned. Use wallet_export_mnemonic to back it up.");
+                Ok(out)
+            }
+            "wallet_list" => {
+                let wallets = store.list_wallets()?;
+                Ok(json!({
+                    "count": wallets.len(),
+                    "wallets": wallets.iter().map(|w| w.summary_json()).collect::<Vec<_>>(),
+                }))
+            }
+            "wallet_get" => Ok(store.find_wallet(&str_arg(args, "wallet")?)?.public_json()),
+            "wallet_export_mnemonic" => {
+                if args.get("confirm") != Some(&Value::Bool(true)) {
+                    return Err("refused: pass confirm=true to export the secret mnemonic".into());
+                }
+                let record = store.find_wallet(&str_arg(args, "wallet")?)?;
+                self.log(
+                    &context.peer,
+                    LoggingLevel::Warning,
+                    json!({ "event": "mnemonic_exported", "address": record.address }),
+                )
+                .await;
+                Ok(json!({
+                    "address": record.address,
+                    "mnemonic": record.mnemonic,
+                    "warning": "Secret. Anyone with these words controls the wallet.",
+                }))
+            }
+            "wallet_delete" => {
+                let record = store.delete_wallet(&str_arg(args, "wallet")?)?;
+                self.app
+                    .wallets_changed(Some(format!("{WALLET_URI_PREFIX}{}", record.address)))
+                    .await;
+                Ok(json!({ "deleted": true, "address": record.address, "label": record.label }))
+            }
+            "sign_message" | "pq_sign" => self.sign(args),
+            "verify_message" | "pq_verify" => self.verify(args),
+            "envelope_seal" => {
+                let recipient = str_arg(args, "recipient")?;
+                let context_str = str_arg(args, "context")?;
+                let plaintext = str_arg(args, "plaintext")?;
+                let (bundle, to) = match store.find_wallet(&recipient) {
+                    Ok(record) => (
+                        hex::decode(&record.encryption_key).map_err(|e| e.to_string())?,
+                        Some(record.address),
+                    ),
+                    Err(not_found) => {
+                        let raw = recipient.trim().trim_start_matches("0x");
+                        match hex::decode(raw) {
+                            Ok(bytes) if bytes.len() == envelope::PUBLIC_BUNDLE_LEN => {
+                                (bytes, None)
+                            }
+                            _ => {
+                                return Err(format!(
+                                    "{not_found}, and it is not a {}-byte hex encryption key",
+                                    envelope::PUBLIC_BUNDLE_LEN
+                                ))
+                            }
+                        }
+                    }
+                };
+                let sealed = envelope::seal(&bundle, &context_str, plaintext.as_bytes())?;
+                Ok(json!({
+                    "recipient_address": to,
+                    "context": context_str,
+                    "envelope": hex::encode(&sealed),
+                    "envelope_bytes": sealed.len(),
+                    "overhead_bytes": envelope::OVERHEAD,
+                }))
+            }
+            "envelope_open" => {
+                let record = store.find_wallet(&str_arg(args, "wallet")?)?;
+                let sealed = hex_arg(args, "envelope")?;
+                let plain = record
+                    .wallet()?
+                    .open_envelope(&str_arg(args, "context")?, &sealed)?;
+                Ok(match String::from_utf8(plain) {
+                    Ok(text) => json!({ "address": record.address, "plaintext": text }),
+                    Err(e) => {
+                        json!({ "address": record.address, "plaintext_hex": hex::encode(e.as_bytes()) })
+                    }
+                })
+            }
+            "crack_run" => self.crack(&str_arg(args, "demo")?, context).await,
+            other => Err(format!("tool {other:?} has no implementation")),
+        }
+    }
+
+    async fn crack(
+        &self,
+        demo: &str,
+        context: &RequestContext<RoleServer>,
+    ) -> Result<Value, String> {
+        let target = attacks::Target::in_process().map_err(|e| e.to_string())?;
+        let ids: Vec<&str> = if demo == "all" {
+            attacks::DEMOS.to_vec()
+        } else {
+            vec![demo]
+        };
+        let token = context.meta.get_progress_token();
+        let mut reports = Vec::new();
+        for (i, id) in ids.iter().enumerate() {
+            if context.ct.is_cancelled() {
+                return Err("cancelled".into());
+            }
+            let report = attacks::run(id, &target).await?;
+            self.log(
+                &context.peer,
+                LoggingLevel::Info,
+                json!({ "event": "crack_demo", "demo": id, "executed": report.executed, "defended": report.defended }),
+            )
+            .await;
+            reports.push(report);
+            if let Some(token) = &token {
+                let _ = context
+                    .peer
+                    .notify_progress(
+                        ProgressNotificationParam::new(token.clone(), (i + 1) as f64)
+                            .with_total(ids.len() as f64)
+                            .with_message(format!("{id} done")),
+                    )
+                    .await;
+            }
+        }
+        let executed = reports.iter().filter(|r| r.executed).count();
+        let defended = reports.iter().filter(|r| r.executed && r.defended).count();
+        Ok(json!({
+            "summary": format!("{defended} of {executed} executed attacks were refused"),
+            "executed": executed,
+            "defended": defended,
+            "all_defended": executed == defended,
+            "reports": reports,
+        }))
+    }
+
+    // ------------------------------------------------------ resources --
+
+    fn static_resources() -> Vec<Resource> {
+        vec![
+            Resource::new(INFO_URI, "info")
+                .with_title("Algorithms and parameters")
+                .with_description("Same content as the pq_info tool")
+                .with_mime_type("application/json"),
+            Resource::new(SECURITY_URI, "security-assumptions")
+                .with_title("Security assumptions and how each one cracks")
+                .with_description("SECURITY.md: threat model, assumptions table A1-A10, crack demos, limitations")
+                .with_mime_type("text/markdown"),
+            Resource::new(SPEC_URI, "spec")
+                .with_title("Technical specification")
+                .with_description("docs/SPEC.md")
+                .with_mime_type("text/markdown"),
+            Resource::new(WALLETS_URI, "wallets")
+                .with_title("Wallets")
+                .with_description("Persisted wallets (public data). Subscribable: updated when a wallet is created or deleted")
+                .with_mime_type("application/json"),
+        ]
+    }
+
+    fn resources(&self) -> Result<Vec<Resource>, McpError> {
+        let mut out = Self::static_resources();
+        for w in self.app.store.list_wallets().map_err(internal)? {
+            out.push(
+                Resource::new(format!("{WALLET_URI_PREFIX}{}", w.address), w.label.clone())
+                    .with_title(format!("Wallet {}", w.label))
+                    .with_description(format!("ML-DSA-87 wallet {}", w.address))
+                    .with_mime_type("application/json"),
+            );
+        }
+        Ok(out)
+    }
+
+    fn read(&self, uri: &str) -> Result<ResourceContents, McpError> {
+        let json_text = |v: &Value| serde_json::to_string_pretty(v).unwrap_or_default();
+        let (text, mime) = match uri {
+            INFO_URI => (json_text(&self.pq_info()), "application/json"),
+            SECURITY_URI => (docs::SECURITY_MD.to_string(), "text/markdown"),
+            SPEC_URI => (docs::SPEC_MD.to_string(), "text/markdown"),
+            WALLETS_URI => {
+                let wallets = self.app.store.list_wallets().map_err(internal)?;
+                let list: Vec<Value> = wallets.iter().map(|w| w.summary_json()).collect();
+                (json_text(&json!({ "wallets": list })), "application/json")
+            }
+            other => match other.strip_prefix(WALLET_URI_PREFIX) {
+                Some(name) => match self.app.store.find_wallet(name) {
+                    Ok(record) => (json_text(&record.public_json()), "application/json"),
+                    Err(e) => {
+                        return Err(McpError::resource_not_found(e, Some(json!({ "uri": uri }))))
+                    }
+                },
+                None => {
+                    return Err(McpError::resource_not_found(
+                        format!("unknown resource {uri}"),
+                        Some(json!({ "uri": uri })),
+                    ))
+                }
+            },
+        };
+        Ok(ResourceContents::text(text, uri).with_mime_type(mime))
+    }
+
+    fn known_uri(&self, uri: &str) -> bool {
+        Self::static_resources().iter().any(|r| r.uri == uri) || uri.starts_with(WALLET_URI_PREFIX)
+    }
+
+    // -------------------------------------------------------- prompts --
+
+    fn prompts() -> Vec<Prompt> {
+        vec![
+            Prompt::new(
+                "sign_and_verify",
+                Some("Sign a message with a wallet, then verify the signature and explain the result"),
+                Some(vec![
+                    PromptArgument::new("wallet").with_description("Wallet address or label").with_required(true),
+                    PromptArgument::new("message").with_description("Message to sign").with_required(true),
+                ]),
+            )
+            .with_title("Sign and verify"),
+            Prompt::new(
+                "crack_assumptions",
+                Some("Run the crack demos and explain which security assumption each one attacks"),
+                Some(vec![PromptArgument::new("demo")
+                    .with_description("downgrade, mitm, replay, tamper, reorder, classical or all")
+                    .with_required(false)]),
+            )
+            .with_title("Crack the security assumptions"),
+            Prompt::new(
+                "pq_migration_review",
+                Some("Review a system for quantum-vulnerable cryptography and propose a hybrid migration"),
+                Some(vec![PromptArgument::new("system")
+                    .with_description("Short description of the system to review")
+                    .with_required(true)]),
+            )
+            .with_title("Post-quantum migration review"),
+        ]
+    }
+
+    fn wallet_names(&self) -> Vec<String> {
+        self.app
+            .store
+            .list_wallets()
+            .map(|ws| ws.into_iter().flat_map(|w| [w.label, w.address]).collect())
+            .unwrap_or_default()
+    }
+}
+
+fn internal(e: impl std::fmt::Display) -> McpError {
+    McpError::internal_error(e.to_string(), None)
+}
+
+/// Offset pagination with an opaque cursor.
+fn paginate<T: Clone>(
+    items: &[T],
+    cursor: Option<&str>,
+    page: usize,
+) -> Result<(Vec<T>, Option<String>), McpError> {
+    let start = match cursor {
+        None => 0,
+        Some(c) => c
+            .strip_prefix("o:")
+            .and_then(|n| n.parse::<usize>().ok())
+            .filter(|n| *n <= items.len())
+            .ok_or_else(|| McpError::invalid_params(format!("invalid cursor {c:?}"), None))?,
+    };
+    let end = (start + page.max(1)).min(items.len());
+    let next = (end < items.len()).then(|| format!("o:{end}"));
+    Ok((items[start..end].to_vec(), next))
+}
+
+fn cursor(request: &Option<PaginatedRequestParams>) -> Option<&str> {
+    request.as_ref().and_then(|r| r.cursor.as_deref())
+}
+
+impl ServerHandler for PqServer {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(
+            ServerCapabilities::builder()
+                .enable_logging()
+                .enable_completions()
+                .enable_prompts()
+                .enable_resources()
+                .enable_resources_list_changed()
+                .enable_resources_subscribe()
+                .enable_tools()
+                .build(),
+        )
+        .with_server_info(
+            Implementation::new("pq-mcp", env!("CARGO_PKG_VERSION"))
+                .with_title("Post-quantum wallet MCP server")
+                .with_description("ML-DSA-87 wallets, hybrid envelopes and crack demos; served over stdio, HTTP and a hybrid post-quantum channel"),
+        )
+        .with_instructions(docs::INSTRUCTIONS)
+    }
+
+    async fn on_initialized(&self, context: rmcp::service::NotificationContext<RoleServer>) {
+        if let Ok(mut peers) = self.app.peers.lock() {
+            peers.push((self.session, context.peer.clone()));
+        }
+    }
+
+    async fn list_tools(
+        &self,
+        request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListToolsResult, McpError> {
+        let tools: Vec<Tool> = all_tools()
+            .into_iter()
+            .filter(|t| self.app.tool_allowed(&t.name))
+            .collect();
+        let (page, next) = paginate(&tools, cursor(&request), self.app.page_size)?;
+        let mut result = ListToolsResult::with_all_items(page);
+        result.next_cursor = next;
+        Ok(result)
+    }
+
+    fn get_tool(&self, name: &str) -> Option<Tool> {
+        all_tools()
+            .into_iter()
+            .find(|t| t.name == name && self.app.tool_allowed(name))
+    }
+
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, McpError> {
+        let name = request.name.to_string();
+        let Some(tool) = all_tools().into_iter().find(|t| t.name == name) else {
+            return Err(McpError::invalid_params(
+                format!("unknown tool {name:?}"),
+                None,
+            ));
+        };
+        if !self.app.tool_allowed(&name) {
+            return Err(McpError::invalid_params(
+                format!("tool {name:?} is not on this server's allowlist"),
+                None,
+            ));
+        }
+        let args = request.arguments.unwrap_or_default();
+        let started = std::time::Instant::now();
+        let outcome = match check_known(&args, &tool) {
+            Ok(()) => self.run_tool(&name, &args, &context).await,
+            Err(e) => Err(e),
+        };
+        let ms = started.elapsed().as_millis() as u64;
+        match outcome {
+            Ok(value) => {
+                self.log(
+                    &context.peer,
+                    LoggingLevel::Debug,
+                    json!({ "event": "tool_ok", "tool": name, "ms": ms }),
+                )
+                .await;
+                Ok(CallToolResult::structured(value).into())
+            }
+            Err(message) => {
+                self.log(
+                    &context.peer,
+                    LoggingLevel::Notice,
+                    json!({ "event": "tool_error", "tool": name, "error": message, "ms": ms }),
+                )
+                .await;
+                // A tool-level error: the caller sees the message.
+                Ok(CallToolResult::error(vec![ContentBlock::text(message)]).into())
+            }
+        }
+    }
+
+    async fn list_resources(
+        &self,
+        request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListResourcesResult, McpError> {
+        let (page, next) = paginate(&self.resources()?, cursor(&request), self.app.page_size)?;
+        let mut result = ListResourcesResult::with_all_items(page);
+        result.next_cursor = next;
+        Ok(result)
+    }
+
+    async fn list_resource_templates(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListResourceTemplatesResult, McpError> {
+        Ok(ListResourceTemplatesResult::with_all_items(vec![
+            ResourceTemplate::new(format!("{WALLET_URI_PREFIX}{{address}}"), "wallet")
+                .with_title("Wallet by address or label")
+                .with_description("Public data of one wallet")
+                .with_mime_type("application/json"),
+        ]))
+    }
+
+    async fn read_resource(
+        &self,
+        request: ReadResourceRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ReadResourceResponse, McpError> {
+        Ok(ReadResourceResult::new(vec![self.read(&request.uri)?]).into())
+    }
+
+    async fn subscribe(
+        &self,
+        request: SubscribeRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<(), McpError> {
+        if !self.known_uri(&request.uri) {
+            return Err(McpError::resource_not_found(
+                format!("unknown resource {}", request.uri),
+                Some(json!({ "uri": request.uri })),
+            ));
+        }
+        if let Ok(mut subs) = self.app.subscribers.lock() {
+            let session = self.session;
+            subs.retain(|s| !matches!(s, Subscriber::Legacy { session: n, uri, .. } if *n == session && *uri == request.uri));
+            subs.push(Subscriber::Legacy {
+                session,
+                uri: request.uri,
+                peer: context.peer.clone(),
+            });
+        }
+        Ok(())
+    }
+
+    async fn unsubscribe(
+        &self,
+        request: UnsubscribeRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<(), McpError> {
+        if let Ok(mut subs) = self.app.subscribers.lock() {
+            let session = self.session;
+            subs.retain(|s| !matches!(s, Subscriber::Legacy { session: n, uri, .. } if *n == session && *uri == request.uri));
+        }
+        Ok(())
+    }
+
+    fn accepted_subscription_filter(
+        &self,
+        requested: &SubscriptionFilter,
+    ) -> Option<SubscriptionFilter> {
+        // The SDK intersects this with what the client asked for and with the
+        // capabilities above.
+        Some(requested.clone())
+    }
+
+    async fn listen(&self, context: SubscriptionContext) -> Result<(), McpError> {
+        let id = self.app.next_id();
+        if let Ok(mut subs) = self.app.subscribers.lock() {
+            subs.push(Subscriber::Sink {
+                id,
+                sink: context.sink().clone(),
+            });
+        }
+        context.cancelled().await;
+        if let Ok(mut subs) = self.app.subscribers.lock() {
+            subs.retain(|s| !matches!(s, Subscriber::Sink { id: n, .. } if *n == id));
+        }
+        Ok(())
+    }
+
+    async fn list_prompts(
+        &self,
+        request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListPromptsResult, McpError> {
+        let (page, next) = paginate(&Self::prompts(), cursor(&request), self.app.page_size)?;
+        let mut result = ListPromptsResult::with_all_items(page);
+        result.next_cursor = next;
+        Ok(result)
+    }
+
+    async fn get_prompt(
+        &self,
+        request: GetPromptRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<GetPromptResponse, McpError> {
+        let args = request.arguments.unwrap_or_default();
+        let get = |key: &str| args.get(key).and_then(Value::as_str).map(str::to_string);
+        let need = |key: &str| {
+            get(key).ok_or_else(|| {
+                McpError::invalid_params(format!("missing required argument {key:?}"), None)
+            })
+        };
+        let (description, text) = match request.name.as_str() {
+            "sign_and_verify" => {
+                let (wallet, message) = (need("wallet")?, need("message")?);
+                (
+                    "Sign and verify with ML-DSA-87",
+                    format!(
+                        "Use the sign_message tool to sign the message below with wallet {wallet:?}. \
+                         Then call verify_message with the returned public_key, signature and address. \
+                         Finally change one character of the message, verify again, and explain why it fails \
+                         and why ML-DSA verification needs the public key (no ecrecover).\n\nMessage: {message}"
+                    ),
+                )
+            }
+            "crack_assumptions" => {
+                let demo = get("demo").unwrap_or_else(|| "all".into());
+                if !crack_choices().contains(&demo.as_str()) {
+                    return Err(McpError::invalid_params(
+                        format!("unknown demo {demo:?}"),
+                        None,
+                    ));
+                }
+                (
+                    "Attack the channel and explain the result",
+                    format!(
+                        "Read the resource {SECURITY_URI}. Then call crack_run with demo={demo:?}. \
+                         For each report, state which assumption (A1-A10) it attacks, what the attacker did, \
+                         what was observed, and whether it was actually executed or only explained. \
+                         Do not claim anything was proven beyond what the steps show."
+                    ),
+                )
+            }
+            "pq_migration_review" => {
+                let system = need("system")?;
+                (
+                    "Post-quantum migration review",
+                    format!(
+                        "Call chain_note and pq_info first. Then review this system for quantum-vulnerable \
+                         cryptography (key exchange, signatures, stored ciphertext that must stay secret for years) \
+                         and propose a hybrid migration, most urgent first (harvest-now-decrypt-later exposure before \
+                         signatures). State sizes and costs honestly.\n\nSystem: {system}"
+                    ),
+                )
+            }
+            other => {
+                return Err(McpError::invalid_params(
+                    format!("unknown prompt {other:?}"),
+                    None,
+                ))
+            }
+        };
+        Ok(
+            GetPromptResult::new(vec![PromptMessage::new_text(Role::User, text)])
+                .with_description(description)
+                .into(),
+        )
+    }
+
+    async fn complete(
+        &self,
+        request: CompleteRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<CompleteResult, McpError> {
+        let candidates: Vec<String> = match (&request.r#ref, request.argument.name.as_str()) {
+            (Reference::Prompt(p), "wallet") if p.name == "sign_and_verify" => self.wallet_names(),
+            (Reference::Prompt(p), "demo") if p.name == "crack_assumptions" => {
+                crack_choices().into_iter().map(String::from).collect()
+            }
+            (Reference::Resource(r), "address") if r.uri.starts_with(WALLET_URI_PREFIX) => {
+                self.wallet_names()
+            }
+            _ => Vec::new(),
+        };
+        let typed = request.argument.value.to_lowercase();
+        let matches: Vec<String> = candidates
+            .into_iter()
+            .filter(|c| c.to_lowercase().starts_with(&typed))
+            .collect();
+        let total = matches.len() as u32;
+        let values: Vec<String> = matches
+            .into_iter()
+            .take(CompletionInfo::MAX_VALUES)
+            .collect();
+        let has_more = (values.len() as u32) < total;
+        let info = CompletionInfo::with_pagination(values, Some(total), has_more)
+            .map_err(|e| McpError::internal_error(e, None))?;
+        Ok(CompleteResult::new(info))
+    }
+
+    async fn set_level(
+        &self,
+        request: SetLevelRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<(), McpError> {
+        if let Ok(mut level) = self.level.lock() {
+            *level = request.level;
+        }
+        Ok(())
+    }
+}
