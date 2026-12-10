@@ -284,9 +284,11 @@ SAMPLE PROMPTS
   Encrypt to a wallet (hybrid X25519 + ML-KEM envelope)
     > Seal the text "meet at noon" for alice with context "notes", then open it.
 
-  Break the security assumptions
-    > Run all the crack demos and tell me which assumption each one tests.
-    > Run the canonical demo and explain what it has to do with ABEL-001.
+  Test the security assumptions
+    > Run every demo of the channel self-test and tell me which security assumption each one tests.
+    > Run the canonical-encoding demo of the channel self-test and explain what it has to do with ABEL-001.
+    (Some model providers refuse a request that says "crack" or "attack",
+    so these prompts say "self-test". The tool is crack_run.)
 
   Learn
     > Use pq_info: which algorithms and key sizes does this server use?

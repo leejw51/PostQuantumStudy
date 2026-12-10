@@ -134,9 +134,21 @@ fn log_filter(requested: Option<&str>) -> tracing_subscriber::EnvFilter {
         .map(str::trim)
         .filter(|directive| !directive.is_empty() && !directive.starts_with("rmcp"))
         .collect();
+    // Quiet by default: the library's info lines are session chatter. Asking
+    // for more detail anywhere raises it to info, and never further.
+    let wants_detail = requested.is_some_and(|r| {
+        r.split(',')
+            .map(str::trim)
+            .any(|d| d.starts_with("rmcp") || matches!(d, "info" | "debug" | "trace"))
+    });
+    let library = if wants_detail {
+        "rmcp=info"
+    } else {
+        "rmcp=warn"
+    };
     tracing_subscriber::EnvFilter::try_new(kept.join(","))
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn,pq_mcp=info"))
-        .add_directive("rmcp=info".parse().expect("a valid log directive"))
+        .add_directive(library.parse().expect("a valid log directive"))
 }
 
 #[tokio::main]
