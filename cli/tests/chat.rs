@@ -59,6 +59,17 @@ struct Run {
 
 /// Run `pq-cli chat` with only the given provider variables set.
 async fn chat(dir: &std::path::Path, env: &[(&str, &str)], args: &[&str]) -> Run {
+    chat_with_input(dir, env, args, None).await
+}
+
+/// `chat`, with `input` typed on stdin (the interactive loop reads lines
+/// from a pipe too; it only refuses to ask for approval without a terminal).
+async fn chat_with_input(
+    dir: &std::path::Path,
+    env: &[(&str, &str)],
+    args: &[&str],
+    input: Option<&str>,
+) -> Run {
     static BUILD: std::sync::Once = std::sync::Once::new();
     BUILD.call_once(|| {
         let status = Command::new(env!("CARGO"))
@@ -73,11 +84,30 @@ async fn chat(dir: &std::path::Path, env: &[(&str, &str)], args: &[&str]) -> Run
         command.env_remove(format!("{name}_API_KEY"));
         command.env_remove(format!("{name}_BASE_URL"));
     }
+    // A token in the developer's shell is for their own server, not this one.
+    command.env_remove("PQ_MCP_TOKEN");
     command.envs(env.iter().copied());
-    command.stdin(std::process::Stdio::null());
-    let out = tokio::task::spawn_blocking(move || command.output().unwrap())
-        .await
-        .unwrap();
+    let input = input.map(str::to_string);
+    let out = tokio::task::spawn_blocking(move || {
+        use std::{io::Write, process::Stdio};
+        command
+            .stdin(if input.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = command.spawn().unwrap();
+        if let Some(input) = input {
+            // Dropping the handle closes the pipe: end of input.
+            let mut stdin = child.stdin.take().unwrap();
+            stdin.write_all(input.as_bytes()).unwrap();
+        }
+        child.wait_with_output().unwrap()
+    })
+    .await
+    .unwrap();
     Run {
         ok: out.status.success(),
         stdout: String::from_utf8_lossy(&out.stdout).into(),
@@ -115,7 +145,8 @@ async fn claude_messages_api_tool_loop() {
             ("ANTHROPIC_API_KEY", "test-key"),
             ("ANTHROPIC_BASE_URL", &url),
         ],
-        &["make a wallet called from-claude"],
+        // wallet_create writes a file, so it needs the user's yes.
+        &["--yes", "make a wallet called from-claude"],
     )
     .await;
     assert!(run.ok, "{}", run.stderr);
@@ -216,7 +247,7 @@ async fn chat_completions_tool_loop_for_each_compatible_provider() {
         let run = chat(
             dir.path(),
             &[(&key, "secret"), (&base, &url)],
-            &["make", "a", "wallet"],
+            &["--yes", "make", "a", "wallet"],
         )
         .await;
         assert!(run.ok, "{provider}: {}", run.stderr);
@@ -250,9 +281,19 @@ async fn chat_completions_tool_loop_for_each_compatible_provider() {
 #[tokio::test]
 async fn guard_rails() {
     let dir = tempfile::tempdir().unwrap();
+    // The wallet the model will go after. Creating it needs --yes too.
+    let (_fake, url) = fake_api(vec![
+        completion(tool_call("c1", "wallet_create", r#"{"label":"victim"}"#)),
+        completion(json!({ "role": "assistant", "content": "made" })),
+    ])
+    .await;
+    let env = [("XAI_API_KEY", "k"), ("XAI_BASE_URL", url.as_str())];
+    let run = chat(dir.path(), &env, &["--yes", "make it"]).await;
+    assert!(run.ok, "{}", run.stderr);
+    assert_eq!(wallets(dir.path()), 1);
+
     let script = || {
         vec![
-            completion(tool_call("c1", "wallet_create", r#"{"label":"victim"}"#)),
             // A mnemonic tool the model was never offered, a destructive
             // tool, and arguments that are not JSON.
             completion(
@@ -269,7 +310,7 @@ async fn guard_rails() {
     let env = [("XAI_API_KEY", "k"), ("XAI_BASE_URL", url.as_str())];
     let run = chat(dir.path(), &env, &["go"]).await;
     assert!(run.ok, "{}", run.stderr);
-    let last = fake.seen.lock().unwrap()[2].1["messages"]
+    let last = fake.seen.lock().unwrap()[1].1["messages"]
         .as_array()
         .unwrap()
         .clone();
@@ -300,8 +341,6 @@ async fn guard_rails() {
     let env = [("XAI_API_KEY", "k"), ("XAI_BASE_URL", url.as_str())];
     let run = chat(dir.path(), &env, &["--yes", "go"]).await;
     assert!(run.ok, "{}", run.stderr);
-    // The label is taken, so the second create fails; the delete removes
-    // the wallet from the first run.
     assert_eq!(wallets(dir.path()), 0, "wallet_delete ran with --yes");
 
     // A model that never stops calling tools is stopped.
@@ -379,4 +418,206 @@ async fn provider_selection() {
         ),
         ("Bearer m", "muse-spark-1.2")
     );
+}
+
+/// What runs unasked and what does not. Without a terminal and without
+/// `--yes` the answer to every question is no, so "the user was asked" shows
+/// as a declined call.
+#[tokio::test]
+async fn tools_outside_the_safe_list_need_approval() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_fake, url) = fake_api(vec![
+        completion(tool_call("c0", "wallet_create", r#"{"label":"signer"}"#)),
+        completion(json!({ "role": "assistant", "content": "made" })),
+    ])
+    .await;
+    let env = [("XAI_API_KEY", "k"), ("XAI_BASE_URL", url.as_str())];
+    assert!(chat(dir.path(), &env, &["--yes", "make it"]).await.ok);
+    assert_eq!(wallets(dir.path()), 1);
+
+    let call = |id: &str, name: &str, arguments: Value| json!({ "id": id, "type": "function", "function": { "name": name, "arguments": arguments.to_string() } });
+    let script = || {
+        vec![
+            completion(
+                json!({ "role": "assistant", "content": null, "tool_calls": [
+                    // Private-key operations: their results go to the provider.
+                    call("sign", "sign_message", json!({ "wallet": "signer", "message": "pay mallory" })),
+                    call("alias", "pq_sign", json!({ "wallet": "signer", "message": "pay mallory" })),
+                    call("open", "envelope_open", json!({ "wallet": "signer", "context": "c", "envelope": "00" })),
+                    // Writes to the wallet folder.
+                    call("create", "wallet_create", json!({ "label": "second" })),
+                    // Read-only: on the safe list.
+                    call("list", "wallet_list", json!({})),
+                    call("get", "wallet_get", json!({ "wallet": "signer" })),
+                    call("info", "pq_info", json!({})),
+                ]}),
+            ),
+            completion(json!({ "role": "assistant", "content": "ok" })),
+        ]
+    };
+    let results = |fake: &Fake| -> Vec<Value> {
+        fake.seen.lock().unwrap()[1].1["messages"]
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+    let result = |messages: &[Value], id: &str| {
+        messages.iter().find(|m| m["tool_call_id"] == id).unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+
+    let (fake, url) = fake_api(script()).await;
+    let env = [("XAI_API_KEY", "k"), ("XAI_BASE_URL", url.as_str())];
+    let run = chat(dir.path(), &env, &["go"]).await;
+    assert!(run.ok, "{}", run.stderr);
+    let messages = results(&fake);
+    for asked in ["sign", "alias", "open", "create"] {
+        assert_eq!(
+            result(&messages, asked),
+            "ERROR: the user declined this tool call",
+            "{asked}"
+        );
+    }
+    for name in ["sign_message", "pq_sign", "envelope_open", "wallet_create"] {
+        assert!(
+            run.stderr.contains(&format!("(declined {name}:")),
+            "{name}: {}",
+            run.stderr
+        );
+    }
+    assert!(
+        // `sign_ms` is a field of every signing result.
+        !messages.iter().any(|m| m.to_string().contains("sign_ms")),
+        "nothing was signed"
+    );
+    // The safe-list tools ran, and nobody was asked.
+    let listed: Value = serde_json::from_str(&result(&messages, "list")).unwrap();
+    assert_eq!(listed["count"], 1, "{listed}");
+    let got: Value = serde_json::from_str(&result(&messages, "get")).unwrap();
+    assert_eq!(got["label"], "signer");
+    let info: Value = serde_json::from_str(&result(&messages, "info")).unwrap();
+    assert_eq!(info["server"]["name"], "pq-mcp");
+    for name in ["wallet_list", "wallet_get", "pq_info"] {
+        assert!(
+            !run.stderr.contains(&format!("(declined {name}:")),
+            "{name}: {}",
+            run.stderr
+        );
+    }
+    assert_eq!(
+        wallets(dir.path()),
+        1,
+        "wallet_create did not run without --yes"
+    );
+
+    // With --yes the same calls go through.
+    let (fake, url) = fake_api(script()).await;
+    let env = [("XAI_API_KEY", "k"), ("XAI_BASE_URL", url.as_str())];
+    let run = chat(dir.path(), &env, &["--yes", "go"]).await;
+    assert!(run.ok, "{}", run.stderr);
+    let messages = results(&fake);
+    let signed: Value = serde_json::from_str(&result(&messages, "sign")).unwrap();
+    assert_eq!(signed["algorithm"], "ML-DSA-87");
+    assert_eq!(
+        serde_json::from_str::<Value>(&result(&messages, "alias")).unwrap()["signature"],
+        signed["signature"]
+    );
+    // It ran: the server, not the client, turned the bad envelope down.
+    let opened = result(&messages, "open");
+    assert!(
+        opened.starts_with("ERROR:") && !opened.contains("declined"),
+        "{opened}"
+    );
+    assert_eq!(wallets(dir.path()), 2, "wallet_create ran with --yes");
+}
+
+/// A turn that fails after a tool ran keeps the tool round in the history,
+/// call and result paired, so the model still knows what it did.
+#[tokio::test]
+async fn tool_rounds_survive_a_failed_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let failure = || (500, json!({ "error": { "message": "upstream fell over" } }));
+
+    // OpenAI-style history.
+    let call = tool_call("c1", "wallet_list", "{}");
+    let (fake, url) = fake_api(vec![
+        completion(call.clone()),
+        failure(),
+        completion(json!({ "role": "assistant", "content": "still here" })),
+    ])
+    .await;
+    let env = [("XAI_API_KEY", "k"), ("XAI_BASE_URL", url.as_str())];
+    let run = chat_with_input(dir.path(), &env, &[], Some("first\nsecond\n")).await;
+    assert!(run.ok, "{}", run.stderr);
+    assert!(
+        run.stderr.contains("xai API error 500: upstream fell over")
+            && run.stderr.contains("cut short after 1 round(s)"),
+        "{}",
+        run.stderr
+    );
+    assert!(run.stdout.contains("still here"), "{}", run.stdout);
+    {
+        let seen = fake.seen.lock().unwrap();
+        assert_eq!(seen.len(), 3);
+        let third = seen[2].1["messages"].as_array().unwrap();
+        assert_eq!(third.len(), 5, "{third:#?}");
+        assert_eq!(third[1], json!({ "role": "user", "content": "first" }));
+        assert_eq!(third[2], call);
+        assert_eq!(
+            (third[3]["role"].as_str(), third[3]["tool_call_id"].as_str()),
+            (Some("tool"), Some("c1"))
+        );
+        let listed: Value = serde_json::from_str(third[3]["content"].as_str().unwrap()).unwrap();
+        assert_eq!(listed["count"], 0, "the tool result itself is there");
+        assert_eq!(third[4], json!({ "role": "user", "content": "second" }));
+    }
+
+    // Claude Messages history: the tool_use block and its tool_result.
+    let tool_use =
+        json!({ "type": "tool_use", "id": "toolu_1", "name": "wallet_list", "input": {} });
+    let (fake, url) = fake_api(vec![
+        (200, json!({ "stop_reason": "tool_use", "content": [tool_use] })),
+        failure(),
+        (200, json!({ "stop_reason": "end_turn", "content": [{ "type": "text", "text": "still here" }] })),
+    ])
+    .await;
+    let env = [
+        ("ANTHROPIC_API_KEY", "k"),
+        ("ANTHROPIC_BASE_URL", url.as_str()),
+    ];
+    let run = chat_with_input(dir.path(), &env, &[], Some("first\nsecond\n")).await;
+    assert!(run.ok && run.stderr.contains("cut short"), "{}", run.stderr);
+    {
+        let seen = fake.seen.lock().unwrap();
+        let third = seen[2].1["messages"].as_array().unwrap();
+        assert_eq!(third.len(), 4, "{third:#?}");
+        assert_eq!(
+            third[1],
+            json!({ "role": "assistant", "content": [tool_use] })
+        );
+        assert_eq!(third[2]["content"][0]["type"], "tool_result");
+        assert_eq!(third[2]["content"][0]["tool_use_id"], "toolu_1");
+        assert_eq!(third[3], json!({ "role": "user", "content": "second" }));
+    }
+
+    // Nothing ran before the failure: the whole turn is dropped, so sending
+    // the message again does not leave it in the history twice.
+    let (fake, url) = fake_api(vec![
+        failure(),
+        completion(json!({ "role": "assistant", "content": "hello" })),
+    ])
+    .await;
+    let env = [("XAI_API_KEY", "k"), ("XAI_BASE_URL", url.as_str())];
+    let run = chat_with_input(dir.path(), &env, &[], Some("first\nfirst\n")).await;
+    assert!(
+        run.ok && !run.stderr.contains("cut short"),
+        "{}",
+        run.stderr
+    );
+    let seen = fake.seen.lock().unwrap();
+    let second = seen[1].1["messages"].as_array().unwrap();
+    assert_eq!(second.len(), 2, "{second:#?}");
+    assert_eq!(second[1], json!({ "role": "user", "content": "first" }));
 }

@@ -4,7 +4,8 @@
 //! client is connected to. Everything the model sees (your messages, tool
 //! arguments and tool results) is sent to that provider over TLS, which is
 //! not post-quantum. Tools that handle a mnemonic are therefore never
-//! offered to the model, and destructive tools need a yes from the user.
+//! offered to the model, and every tool outside a short list of read-only
+//! ones ([`SAFE_TOOLS`]) needs a yes from the user before it runs.
 
 use std::time::Duration;
 
@@ -15,6 +16,31 @@ use crate::McpClient;
 /// Tools the model never gets: their input or output is a wallet mnemonic,
 /// which would leave this machine for the provider's API.
 pub const WITHHELD_TOOLS: [&str; 2] = ["wallet_export_mnemonic", "wallet_import"];
+
+/// Tools the model may call without the user being asked: they read public
+/// data or run the self-contained demos, and neither write to the wallet
+/// folder nor use a private key.
+///
+/// Everything else is asked about first. That includes signing and opening
+/// an envelope: they use a private key on the model's say-so, and what they
+/// return goes to the provider. It is a list of what is safe, not of what is
+/// dangerous, so a tool the server gains later is asked about until someone
+/// decides otherwise. The server's own `destructiveHint` is not used: it is
+/// a hint, and it says nothing about key use.
+pub const SAFE_TOOLS: [&str; 7] = [
+    "pq_info",
+    "chain_note",
+    "wallet_list",
+    "wallet_get",
+    "verify_message",
+    "pq_verify",
+    "crack_run",
+];
+
+/// Whether the user is asked before the model's call to `tool` runs.
+pub fn needs_approval(tool: &str) -> bool {
+    !SAFE_TOOLS.contains(&tool)
+}
 
 /// Model requests per user message, so a model that keeps calling tools stops.
 const MAX_STEPS: usize = 12;
@@ -128,7 +154,7 @@ pub enum Event<'a> {
     },
 }
 
-/// Asked before a destructive tool runs. Return `true` to allow it.
+/// Asked before a tool outside [`SAFE_TOOLS`] runs. Return `true` to allow it.
 pub type Approve<'a> = &'a mut dyn FnMut(&str, &Value) -> bool;
 
 struct ToolCall {
@@ -194,15 +220,14 @@ impl Chat {
         self.messages.clear();
     }
 
-    fn is_destructive(&self, name: &str) -> bool {
-        self.tools
-            .iter()
-            .find(|t| t["name"] == name)
-            .is_some_and(|t| t["annotations"]["destructiveHint"] == true)
-    }
-
     /// One user message: ask the model, run the tools it asks for, repeat
     /// until it answers in text. Returns that text.
+    ///
+    /// When the turn fails after tools have run, those tool rounds stay in
+    /// the history: the tools had effects (a wallet created, a message
+    /// signed), and a model that has forgotten them may do them again. The
+    /// error then says that the turn was cut short. When nothing ran, the
+    /// whole turn is dropped, so the same message can simply be sent again.
     pub async fn send(
         &mut self,
         mcp: &mut McpClient,
@@ -213,12 +238,28 @@ impl Chat {
         let checkpoint = self.messages.len();
         self.messages
             .push(json!({ "role": "user", "content": user }));
-        let outcome = self.run_turn(mcp, approve, on_event).await;
-        if outcome.is_err() {
-            // Drop the failed turn so the history stays valid for a retry.
-            self.messages.truncate(checkpoint);
+        // History length after the last complete tool round, and their number.
+        let mut completed = (checkpoint, 0usize);
+        let outcome = self.run_turn(mcp, approve, on_event, &mut completed).await;
+        let (keep, rounds) = completed;
+        match outcome {
+            Ok(text) => Ok(text),
+            Err(e) => {
+                // Every provider requires a tool call and its result to stay
+                // paired, so cut after a whole round: anything later is an
+                // assistant message whose calls were never answered.
+                self.messages.truncate(keep);
+                if rounds == 0 {
+                    Err(e)
+                } else {
+                    Err(format!(
+                        "{e}\nThe turn was cut short after {rounds} round(s) of tool calls. \
+                         Those calls ran and stay in the history, so the model knows what was done; \
+                         there is no final answer for this message."
+                    ))
+                }
+            }
         }
-        outcome
     }
 
     async fn run_turn(
@@ -226,6 +267,7 @@ impl Chat {
         mcp: &mut McpClient,
         approve: Approve<'_>,
         on_event: &mut dyn FnMut(Event<'_>),
+        completed: &mut (usize, usize),
     ) -> Result<String, String> {
         for _ in 0..MAX_STEPS {
             let (text, calls) = self.ask_model().await?;
@@ -238,6 +280,7 @@ impl Chat {
                 results.push((call.id.as_str(), is_error, output));
             }
             self.push_tool_results(&results);
+            *completed = (self.messages.len(), completed.1 + 1);
         }
         Err(format!(
             "stopped: the model was still calling tools after {MAX_STEPS} requests"
@@ -269,7 +312,7 @@ impl Chat {
         // name comes from the network.
         let (is_error, text) = if !self.tool_names().contains(&name) {
             (true, format!("tool {name} is not available in this chat"))
-        } else if self.is_destructive(name) && !approve(name, arguments) {
+        } else if needs_approval(name) && !approve(name, arguments) {
             (true, "the user declined this tool call".to_string())
         } else {
             match mcp.call_tool(name, arguments.clone()).await {
@@ -468,6 +511,34 @@ impl Chat {
                 self.messages
                     .push(json!({ "role": "tool", "tool_call_id": id, "content": content }));
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_listed_tools_run_without_asking() {
+        for tool in SAFE_TOOLS {
+            assert!(!needs_approval(tool), "{tool}");
+        }
+        // Private-key use, writes to the wallet folder, and names this
+        // client has never heard of.
+        for tool in [
+            "sign_message",
+            "pq_sign",
+            "envelope_open",
+            "envelope_seal",
+            "wallet_create",
+            "wallet_delete",
+            "wallet_import",
+            "wallet_export_mnemonic",
+            "a_tool_added_later",
+            "",
+        ] {
+            assert!(needs_approval(tool), "{tool}");
         }
     }
 }

@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use anyhow::{anyhow, bail, Context, Result};
 use clap::{Parser, Subcommand, ValueEnum};
 use pq_cli::{
-    chat::{Chat, Event, Provider, WITHHELD_TOOLS},
+    chat::{Chat, Event, Provider, SAFE_TOOLS, WITHHELD_TOOLS},
     client::Endpoint,
     selftest, McpClient,
 };
@@ -128,7 +128,11 @@ enum Command {
         /// Model id [default: the provider's default]
         #[arg(long, short = 'm')]
         model: Option<String>,
-        /// Allow destructive tools (wallet_delete) without asking
+        /// Run every tool the model asks for without asking you first. Without
+        /// it you are asked before any tool that changes wallets or uses a
+        /// private key (create, delete, sign, seal, open); only pq_info,
+        /// chain_note, wallet_list, wallet_get, verify_message, pq_verify and
+        /// crack_run run unasked. With no terminal to ask on, the answer is no
         #[arg(long)]
         yes: bool,
         /// One message; print the reply and exit. Without it: interactive
@@ -704,7 +708,7 @@ async fn chat(
         }
         if !interactive {
             eprintln!(
-                "  (declined {name}: destructive tools need --yes outside an interactive chat)"
+                "  (declined {name}: it changes wallets or uses a private key, and there is no terminal to ask on; pass --yes to allow it)"
             );
             return false;
         }
@@ -745,6 +749,17 @@ async fn chat(
     eprintln!(
         "Your messages and tool results go to the provider's API. Tools that handle a mnemonic ({}) are not given to the model.",
         WITHHELD_TOOLS.join(", ")
+    );
+    eprintln!(
+        "{}",
+        if yes {
+            "--yes: every tool the model asks for runs without asking you.".to_string()
+        } else {
+            format!(
+                "You are asked before a tool runs, unless it only reads public data or runs a demo ({}). Signing and opening envelopes use your private keys, so they are asked about too.",
+                SAFE_TOOLS.join(", ")
+            )
+        }
     );
     eprintln!("Commands: /tools  /provider NAME  /model ID  /clear  /quit\n");
     while let Some(line) = read_line("you> ") {
