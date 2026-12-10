@@ -1,0 +1,52 @@
+[package]
+name = "pq-mcp"
+description = "Post-quantum wallet MCP server (ML-DSA-87 / ML-KEM-1024): stdio + Streamable HTTP"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "pq_mcp"
+
+[[bin]]
+name = "pq-mcp"
+path = "src/main.rs"
+
+[dependencies]
+# Post-quantum core (same crate versions as the test-quantum project it came from).
+ml-dsa = { version = "0.1.2", default-features = false, features = ["alloc", "zeroize"] }
+ml-kem = { version = "0.3", features = ["zeroize"] }
+bip39 = { version = "3", default-features = false, features = ["std"] }
+sha3 = "0.12"
+k256 = { version = "0.13", default-features = false, features = ["ecdh", "arithmetic", "std"] }
+hkdf = "0.12"
+sha2 = "0.10"
+chacha20poly1305 = "0.10"
+getrandom = "0.4"
+hex.workspace = true
+
+# Hybrid channel (docs/SPEC.md section 6). HKDF-SHA3-256 needs hkdf and sha3 on the
+# same digest generation: hkdf 0.12 pairs with sha3 0.10.
+x25519-dalek = { version = "2", features = ["static_secrets", "zeroize"] }
+ed25519-dalek = { version = "2", features = ["zeroize"] }
+sha3-kdf = { package = "sha3", version = "0.10" }
+zeroize = "1"
+subtle = "2"
+thiserror = "2"
+
+# MCP server
+rmcp = { version = "3.8", features = ["server", "transport-io", "transport-streamable-http-server"] }
+tokio.workspace = true
+tokio-util = "0.7"
+axum.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+reqwest.workspace = true

@@ -1,0 +1,31 @@
+[workspace]
+resolver = "2"
+members = ["mcp", "cli", "web"]
+# The browser frontend targets wasm32 and is built with trunk (see Makefile).
+exclude = ["web/frontend"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+anyhow = "1"
+clap = { version = "4", features = ["derive", "env"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream"] }
+axum = "0.8"
+hex = "0.4"
+tempfile = "3"
+
+[profile.release]
+opt-level = 3
+
+# The lattice / curve arithmetic is unusably slow unoptimised, so optimise
+# dependencies even in dev and test builds.
+[profile.dev.package."*"]
+opt-level = 3
+[profile.dev]
+opt-level = 1

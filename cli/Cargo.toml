@@ -1,0 +1,26 @@
+[package]
+name = "pq-cli"
+description = "MCP client for pq-mcp over stdio, HTTP and the post-quantum channel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "pq_cli"
+
+[[bin]]
+name = "pq-cli"
+path = "src/main.rs"
+
+[dependencies]
+pq-mcp = { path = "../mcp" }
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+reqwest.workspace = true
+hex.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
