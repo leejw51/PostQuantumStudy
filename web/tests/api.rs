@@ -141,7 +141,7 @@ async fn wallet_flow_over_every_transport() {
             .iter()
             .filter(|m| **m == "notifications/progress")
             .count(),
-        7,
+        pq_mcp::attacks::DEMOS.len(),
         "{methods:?}"
     );
 
@@ -180,7 +180,7 @@ async fn live_crack_selftest_and_local_only() {
     assert_eq!(crack["all_defended"], true, "{crack}");
     assert_eq!(
         (crack["executed"].clone(), crack["defended"].clone()),
-        (json!(6), json!(6))
+        (json!(7), json!(7))
     );
     assert!(crack["reports"][0]["target"]
         .as_str()
@@ -192,6 +192,21 @@ async fn live_crack_selftest_and_local_only() {
         post(&web, "/api/crack", json!({ "demo": "nope" })).await["ok"],
         false
     );
+
+    // ASA-2026-001: each of the four findings tried against the live server.
+    let advisory = post(&web, "/api/advisory", json!({})).await;
+    assert_eq!(advisory["all_defended"], true, "{advisory:#}");
+    let reports = advisory["reports"].as_array().unwrap();
+    let ids: Vec<&str> = reports.iter().map(|r| r["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["canonical", "abel-002", "abel-003", "oversize"]);
+    for report in reports {
+        let steps = report["steps"].as_array().unwrap();
+        assert!(steps.len() >= 3, "{report:#}");
+        assert!(steps.iter().all(|s| s["ok"] == true), "{report:#}");
+    }
+    // The check wallet is gone again.
+    let listed = tool(&web, "pq", "wallet_list", json!({})).await;
+    assert!(!listed.to_string().contains("advisory-check"), "{listed}");
 
     let selftest = post(&web, "/api/selftest", json!({ "transport": "pq" })).await;
     assert_eq!(selftest["failed"], 0, "{selftest}");

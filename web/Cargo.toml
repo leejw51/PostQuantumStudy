@@ -10,6 +10,7 @@ name = "pq-web"
 path = "src/main.rs"
 
 [dependencies]
+reqwest.workspace = true
 pq-mcp = { path = "../mcp" }
 pq-cli = { path = "../cli" }
 tokio.workspace = true
@@ -23,4 +24,3 @@ hex.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
-reqwest.workspace = true

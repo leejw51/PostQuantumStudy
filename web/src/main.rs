@@ -9,7 +9,7 @@ use std::{
     io::{BufRead, BufReader},
     path::PathBuf,
     process::{Child, Command, Stdio},
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::Instant,
 };
 
@@ -67,8 +67,12 @@ struct AppState {
     pq_addr: String,
     fingerprint: String,
     autotest_report: Option<PathBuf>,
+    /// Everything the server child has logged (capped), for the leak check.
+    server_log: ServerLog,
     _backend: Backend,
 }
+
+type ServerLog = Arc<Mutex<String>>;
 
 impl AppState {
     fn endpoint(&self, transport: &str) -> Result<Endpoint, String> {
@@ -112,7 +116,7 @@ impl AppState {
 fn start_mcp_server(
     bin: &PathBuf,
     data_dir: &PathBuf,
-) -> anyhow::Result<(Backend, String, String, String)> {
+) -> anyhow::Result<(Backend, String, String, String, ServerLog)> {
     let mut child = Command::new(bin)
         .arg("--data-dir")
         .arg(data_dir)
@@ -157,9 +161,19 @@ fn start_mcp_server(
             eprintln!("[pq-mcp] {line}");
         }
     }
-    std::thread::spawn(move || {
-        for line in lines.map_while(Result::ok) {
-            eprintln!("[pq-mcp] {line}");
+    let log = ServerLog::default();
+    std::thread::spawn({
+        let log = log.clone();
+        move || {
+            for line in lines.map_while(Result::ok) {
+                eprintln!("[pq-mcp] {line}");
+                if let Ok(mut log) = log.lock() {
+                    if log.len() < 1 << 20 {
+                        log.push_str(&line);
+                        log.push('\n');
+                    }
+                }
+            }
         }
     });
     Ok((
@@ -167,6 +181,7 @@ fn start_mcp_server(
         http.unwrap_or_default(),
         pq.unwrap_or_default(),
         fingerprint.unwrap_or_default(),
+        log,
     ))
 }
 
@@ -324,6 +339,253 @@ async fn crack_live(
     }))
 }
 
+fn check(attempt: impl Into<String>, observed: impl Into<String>, ok: bool) -> attacks::Step {
+    attacks::Step {
+        attempt: attempt.into(),
+        observed: observed.into(),
+        ok,
+    }
+}
+
+fn advisory_report(
+    id: &'static str,
+    title: &'static str,
+    attack: &'static str,
+    lesson: &'static str,
+    target: String,
+    started: Instant,
+    steps: Vec<attacks::Step>,
+) -> attacks::Report {
+    attacks::Report {
+        id,
+        assumptions: &[],
+        title,
+        attack,
+        executed: true,
+        defended: !steps.is_empty() && steps.iter().all(|s| s.ok),
+        target,
+        steps,
+        lesson,
+        elapsed_ms: started.elapsed().as_millis(),
+    }
+}
+
+/// ABEL-002: the Abelian wallet printed its root seed when a wallet was
+/// created. Here: create a wallet through the server, then look for its
+/// mnemonic in every tool output and in the server's log.
+async fn advisory_secrets(state: &AppState) -> attacks::Report {
+    let started = Instant::now();
+    let mut steps = Vec::new();
+    let label = format!("advisory-check-{}", std::process::id());
+    let outcome: Result<(), String> = async {
+        let mut client = McpClient::connect(state.endpoint("pq")?)
+            .await
+            .map_err(|e| e.to_string())?;
+        let mut outputs = String::new();
+        let tool = async |client: &mut McpClient, name: &str, args: Value| {
+            client.tool(name, args).await.map_err(|e| e.to_string())
+        };
+        let created = tool(&mut client, "wallet_create", json!({ "label": label })).await?;
+        let address = created["address"].as_str().unwrap_or_default().to_string();
+        outputs += &created.to_string();
+        for (name, args) in [
+            ("wallet_get", json!({ "wallet": address })),
+            ("wallet_list", json!({})),
+            ("sign_message", json!({ "wallet": address, "message": "advisory check" })),
+        ] {
+            outputs += &tool(&mut client, name, args).await?.to_string();
+        }
+        let refused = tool(&mut client, "wallet_export_mnemonic", json!({ "wallet": address })).await;
+        steps.push(check(
+            "ask for the mnemonic without confirm=true",
+            match &refused {
+                Ok(_) => "the server RETURNED it".to_string(),
+                Err(e) => format!("refused: {e}"),
+            },
+            refused.is_err(),
+        ));
+        // The one deliberate way out, used here only to know what to look for.
+        let exported = tool(
+            &mut client,
+            "wallet_export_mnemonic",
+            json!({ "wallet": address, "confirm": true }),
+        )
+        .await?;
+        let mnemonic = exported["mnemonic"].as_str().unwrap_or_default().to_string();
+        let words: Vec<&str> = mnemonic.split(' ').collect();
+        let leaked = |text: &str| {
+            words.len() != 24 || words.windows(4).any(|w| text.contains(&w.join(" ")))
+        };
+        steps.push(check(
+            "create a wallet, read it back, list wallets, sign: search every output for the mnemonic",
+            if leaked(&outputs) {
+                "the mnemonic IS in a tool output".to_string()
+            } else {
+                format!("not present in {} bytes of tool output", outputs.len())
+            },
+            !leaked(&outputs) && !outputs.contains("\"mnemonic\""),
+        ));
+        let log = state.server_log.lock().map(|l| l.clone()).unwrap_or_default();
+        steps.push(check(
+            "search everything the server has logged for the mnemonic",
+            if leaked(&log) {
+                "the mnemonic IS in the server log".to_string()
+            } else {
+                format!("not present in {} bytes of log", log.len())
+            },
+            !leaked(&log),
+        ));
+        let deleted = tool(&mut client, "wallet_delete", json!({ "wallet": address })).await;
+        client.close().await;
+        deleted.map(|_| ())
+    }
+    .await;
+    if let Err(e) = outcome {
+        steps.push(check("run the check", format!("failed: {e}"), false));
+    }
+    advisory_report(
+        "abel-002",
+        "ABEL-002: secrets in output",
+        "Abelian's wallet printed root seed material to stdout when a wallet was created. Look for this server's wallet secret anywhere it should not be.",
+        "wallet_create returns public keys only. The mnemonic leaves the server through one tool, and only with confirm=true. Nothing secret is logged.",
+        format!("live server at {} (pq)", state.pq_addr),
+        started,
+        steps,
+    )
+}
+
+/// ABEL-003: Abelian's GetWork RPC had no authentication and no bind
+/// restriction. Here: where do the listeners bind, and do they answer a
+/// caller that is not local?
+async fn advisory_rpc(state: &AppState) -> attacks::Report {
+    let started = Instant::now();
+    let mut steps = Vec::new();
+    let loopback = |addr: &str| {
+        addr.parse::<std::net::SocketAddr>()
+            .map(|a| a.ip().is_loopback())
+            .unwrap_or(false)
+    };
+    let http_addr = state
+        .http_url
+        .trim_start_matches("http://")
+        .split('/')
+        .next()
+        .unwrap_or_default()
+        .to_string();
+    for (what, addr) in [
+        ("HTTP", http_addr.as_str()),
+        ("PQ channel", state.pq_addr.as_str()),
+    ] {
+        steps.push(check(
+            format!("where does the {what} listener bind?"),
+            if loopback(addr) {
+                format!("{addr}: loopback only")
+            } else {
+                format!("{addr}: reachable from other machines")
+            },
+            loopback(addr),
+        ));
+    }
+    let init = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-06-18", "capabilities": {},
+        "clientInfo": { "name": "advisory-check", "version": "0" } } });
+    let http = reqwest::Client::new();
+    for (attempt, header_name, value, want_refused) in [
+        (
+            "control: call the MCP endpoint as a local client",
+            "X-Check",
+            "local",
+            false,
+        ),
+        (
+            "call it with Host: evil.example (DNS rebinding)",
+            "Host",
+            "evil.example",
+            true,
+        ),
+        (
+            "call it from a web page of another site (Origin: http://evil.example)",
+            "Origin",
+            "http://evil.example",
+            true,
+        ),
+    ] {
+        let sent = http
+            .post(&state.http_url)
+            .header("Accept", "application/json, text/event-stream")
+            .header(header_name, value)
+            .json(&init)
+            .send()
+            .await;
+        steps.push(match sent {
+            Ok(response) => {
+                let status = response.status();
+                let refused = status == StatusCode::FORBIDDEN;
+                check(
+                    attempt,
+                    if refused {
+                        "refused with 403".to_string()
+                    } else if status.is_success() {
+                        format!("answered with {}", status.as_u16())
+                    } else {
+                        format!("status {}", status.as_u16())
+                    },
+                    if want_refused {
+                        refused
+                    } else {
+                        status.is_success()
+                    },
+                )
+            }
+            Err(e) => check(attempt, format!("request failed: {e}"), false),
+        });
+    }
+    advisory_report(
+        "abel-003",
+        "ABEL-003: unauthenticated RPC",
+        "Abelian's GetWork RPC had no authentication and no bind restriction. Try to reach this server's RPC as someone who is not a local client.",
+        "Listeners bind to loopback by default, and HTTP refuses a foreign Host or Origin. A bearer token (--token) and a client allowlist on the PQ channel (--allow-client) exist but are off here: any local process can call the tools.",
+        format!("live server at {}", state.http_url),
+        started,
+        steps,
+    )
+}
+
+/// The four findings of Abelian advisory ASA-2026-001, each tried against
+/// the running server.
+async fn advisory(State(state): State<Arc<AppState>>) -> Json<Value> {
+    let fingerprint = match state.fingerprint_bytes() {
+        Ok(f) => f,
+        Err(e) => return Json(json!({ "ok": false, "error": e })),
+    };
+    let target = attacks::Target::Tcp {
+        addr: state.pq_addr.clone(),
+        fingerprint,
+    };
+    let mut reports = Vec::new();
+    for id in ["canonical", "oversize"] {
+        match attacks::run(id, &target).await {
+            Ok(r) => reports.push(r),
+            Err(e) => return Json(json!({ "ok": false, "error": e })),
+        }
+    }
+    // Advisory order: 001 encoding, 002 secrets, 003 RPC, 004 oversize.
+    let oversize = reports.pop();
+    reports.push(advisory_secrets(&state).await);
+    reports.push(advisory_rpc(&state).await);
+    reports.extend(oversize);
+    let defended = reports.iter().filter(|r| r.defended).count();
+    Json(json!({
+        "ok": true,
+        "advisory": "ASA-2026-001",
+        "executed": reports.len(),
+        "defended": defended,
+        "all_defended": defended == reports.len(),
+        "summary": format!("{defended} of {} findings do not reproduce here", reports.len()),
+        "reports": reports,
+    }))
+}
+
 /// Testing hook, off unless `--autotest-report` is given.
 async fn autotest_report(State(state): State<Arc<AppState>>, body: String) -> StatusCode {
     match &state.autotest_report {
@@ -367,6 +629,7 @@ fn router(state: Arc<AppState>, dist: PathBuf) -> Router {
         .route("/api/rpc", post(rpc))
         .route("/api/selftest", post(run_selftest))
         .route("/api/crack", post(crack_live))
+        .route("/api/advisory", post(advisory))
         .route("/api/autotest", post(autotest_report))
         .with_state(state)
         .fallback_service(files)
@@ -395,7 +658,8 @@ async fn main() -> anyhow::Result<()> {
     let data_dir = Store::resolve_dir(cli.data_dir).map_err(anyhow::Error::msg)?;
     Store::open(&data_dir).map_err(anyhow::Error::msg)?;
     let server_bin = cli.server.unwrap_or_else(pq_cli::sibling_server_binary);
-    let (backend, http_url, pq_addr, fingerprint) = start_mcp_server(&server_bin, &data_dir)?;
+    let (backend, http_url, pq_addr, fingerprint, server_log) =
+        start_mcp_server(&server_bin, &data_dir)?;
     if !cli.dist.join("index.html").is_file() {
         eprintln!(
             "warning: {} has no index.html; build the frontend with `make web-build` (trunk). The API still works.",
@@ -409,6 +673,7 @@ async fn main() -> anyhow::Result<()> {
         pq_addr,
         fingerprint,
         autotest_report: cli.autotest_report,
+        server_log,
         _backend: backend,
     });
     let listener = tokio::net::TcpListener::bind(&cli.addr).await?;

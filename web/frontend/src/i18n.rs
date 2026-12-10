@@ -169,6 +169,13 @@ pub const DICT: &[(&str, &str, &str, &str)] = &[
     ("d.tamper", "Tamper", "변조", "竄改"),
     ("d.reorder", "Reorder", "순서 바꾸기", "調亂次序"),
     ("d.canonical", "Encoding edge cases", "인코딩 경계 사례", "編碼邊界個案"),
+    ("d.oversize", "Oversized frames", "초대형 프레임", "超大訊框"),
+    ("d.abel-002", "Secrets in output", "출력에 비밀값 노출", "輸出洩漏秘密"),
+    ("d.abel-003", "Unauthenticated RPC", "인증 없는 RPC", "冇認證嘅 RPC"),
+    ("c.asa.title", "ASA-2026-001 edge cases", "ASA-2026-001 경계 사례", "ASA-2026-001 邊界個案"),
+    ("c.asa.lead", "Abelian's advisory listed four bugs. Each one is tried here against the running server: non-canonical encodings (ABEL-001), secrets in output (ABEL-002), unauthenticated RPC (ABEL-003), oversized messages (ABEL-004).", "Abelian 보안 권고에는 버그 네 개가 있었습니다. 실행 중인 서버를 상대로 하나씩 시도합니다: 비정규 인코딩(ABEL-001), 출력에 비밀값 노출(ABEL-002), 인증 없는 RPC(ABEL-003), 초대형 메시지(ABEL-004).", "Abelian 嘅安全公告列出四個漏洞。呢度逐個對住運行緊嘅伺服器試：非規範編碼 (ABEL-001)、輸出洩漏秘密 (ABEL-002)、冇認證嘅 RPC (ABEL-003)、超大訊息 (ABEL-004)。"),
+    ("c.asa.run", "Run all four checks", "네 가지 모두 점검", "四項全部檢查"),
+    ("c.asa.summary", "{0} of {1} advisory findings do not reproduce here", "권고 항목 {1}개 중 {0}개가 여기서는 재현되지 않음", "公告 {1} 項之中有 {0} 項喺呢度重現唔到"),
     ("d.classical", "Classical only", "고전 암호만 쓰는 경우", "只用傳統密碼"),
     // docs
     ("doc.title", "Spec & docs", "명세와 문서", "規格同文件"),

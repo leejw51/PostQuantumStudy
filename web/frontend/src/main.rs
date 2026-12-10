@@ -732,6 +732,30 @@ async fn crack(demo: &str) -> Result<(bool, String), String> {
     ))
 }
 
+/// The four ASA-2026-001 findings, tried against the running server.
+/// Returns (none reproduce, summary).
+async fn advisory() -> Result<(bool, String), String> {
+    set_text("crack-summary", t("c.running"));
+    let out = fetch_json("/api/advisory", Some(&json!({}))).await?;
+    if out["ok"] != true {
+        return Err(s(&out["error"]).to_string());
+    }
+    let reports = out["reports"].as_array().cloned().unwrap_or_default();
+    set_html("crack-reports", &render_reports(&reports));
+    let total = reports.len();
+    let defended = reports.iter().filter(|r| r["defended"] == true).count();
+    REPORTS.set(reports);
+    animate_in("#crack-reports > .report");
+    play_reports(0, None);
+    Ok((
+        total > 0 && defended == total,
+        tf(
+            "c.asa.summary",
+            &[&defended.to_string(), &total.to_string()],
+        ),
+    ))
+}
+
 /// Show one of the project's documents, rendered from Markdown.
 /// `which` is `security`, `spec`, `worklog`, optionally with `:N` to jump to
 /// numbered section N.
@@ -1016,6 +1040,10 @@ async fn handle(action: String, arg: String) {
             Ok((ok, summary)) => result("crack-summary", ok, &summary),
             Err(e) => result("crack-summary", false, &e),
         },
+        "advisory" => match advisory().await {
+            Ok((ok, summary)) => result("crack-summary", ok, &summary),
+            Err(e) => result("crack-summary", false, &e),
+        },
         "viz-step" => {
             if let Some((report, step)) = arg.split_once(':') {
                 if let (Ok(report), Ok(step)) = (report.parse(), step.parse()) {
@@ -1248,7 +1276,7 @@ async fn autotest() {
         check(
             &format!("break-it demos, all ({mode})"),
             passed("crack-summary")
-                && count("#crack-reports .report[data-verdict=ok]") == 6
+                && count("#crack-reports .report[data-verdict=ok]") == 7
                 && count("#crack-reports .report[data-verdict=warn]") == 1
                 && count("#crack-reports .report[data-verdict=bad]") == 0,
             text("crack-summary"),
@@ -1261,6 +1289,32 @@ async fn autotest() {
         "encoding edge cases (ABEL-001)",
         passed("crack-summary") && steps >= 8 && count("#crack-reports li.bad") == 0,
         format!("{steps} non-canonical encodings refused"),
+    );
+    handle("crack".into(), "oversize".into()).await;
+    let steps = count("#crack-reports li.ok");
+    check(
+        "oversized frames (ABEL-004)",
+        passed("crack-summary") && steps >= 6 && count("#crack-reports li.bad") == 0,
+        format!("{steps} steps, every oversized or undersized frame refused"),
+    );
+    handle("advisory".into(), String::new()).await;
+    let ids: Vec<String> = ["canonical", "abel-002", "abel-003", "oversize"]
+        .iter()
+        .filter(|id| {
+            REPORTS.with_borrow(|r| {
+                r.iter()
+                    .any(|rep| s(&rep["id"]) == **id && rep["defended"] == true)
+            })
+        })
+        .map(|id| id.to_string())
+        .collect();
+    check(
+        "ASA-2026-001: all four findings tried against the live server",
+        passed("crack-summary")
+            && ids.len() == 4
+            && count("#crack-reports .report[data-verdict=ok]") == 4
+            && count("#crack-reports li.bad") == 0,
+        format!("{}: {}", text("crack-summary"), ids.join(", ")),
     );
     for _ in 0..40 {
         if viz_steps_played() > before {
