@@ -525,6 +525,17 @@ fn advisory_report(
 /// Label prefix of the wallet the ABEL-002 check creates and deletes.
 const ADVISORY_LABEL_PREFIX: &str = "advisory-check-";
 
+/// Exactly the labels this check creates: the prefix and 16 hex digits. A
+/// wallet a person happened to name `advisory-check-mine` is not ours, and
+/// sweeping it up would destroy its key.
+fn is_advisory_label(label: &str) -> bool {
+    label
+        .strip_prefix(ADVISORY_LABEL_PREFIX)
+        .is_some_and(|rest| {
+            rest.len() == 16 && rest.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f'))
+        })
+}
+
 /// A number nobody can predict, without a dependency: the standard library
 /// seeds every `RandomState` from the operating system.
 fn random_u64() -> u64 {
@@ -573,10 +584,7 @@ async fn secrets_check(state: &AppState, steps: &mut Vec<attacks::Step>) -> Resu
         let listed = call(&mut client, "wallet_list", json!({})).await?;
         let mut leftovers = 0;
         for wallet in listed["wallets"].as_array().into_iter().flatten() {
-            if wallet["label"]
-                .as_str()
-                .is_some_and(|label| label.starts_with(ADVISORY_LABEL_PREFIX))
-            {
+            if wallet["label"].as_str().is_some_and(is_advisory_label) {
                 call(
                     &mut client,
                     "wallet_delete",
@@ -997,6 +1005,20 @@ async fn main() -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_labels_this_check_made_are_swept() {
+        assert!(is_advisory_label("advisory-check-0123456789abcdef"));
+        for not_ours in [
+            "advisory-check-mine",
+            "advisory-check-",
+            "advisory-check-0123456789ABCDEF",
+            "advisory-check-0123456789abcdef0",
+            "alice",
+        ] {
+            assert!(!is_advisory_label(not_ours), "{not_ours}");
+        }
+    }
 
     #[test]
     fn only_a_loopback_bind_is_local() {

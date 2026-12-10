@@ -330,12 +330,19 @@ async fn advisory_check_cleans_up_after_itself_and_others() {
     let listed = tool(&web, "pq", "wallet_list", json!({})).await;
     assert_eq!(advisory_wallets(&listed), Vec::<String>::new());
 
-    // What a run killed between create and delete leaves: with the label of
-    // the old fixed scheme, and with one of the new scheme.
-    for label in ["advisory-check-4242", "advisory-check-00000000deadbeef"] {
+    // What a run killed between create and delete leaves: a wallet with the
+    // check's own label shape (prefix and 16 hex digits). A wallet a person
+    // named with the same prefix is NOT the check's and must survive.
+    tool(
+        &web,
+        "stdio",
+        "wallet_create",
+        json!({ "label": "advisory-check-00000000deadbeef" }),
+    )
+    .await;
+    for label in ["mine", "advisory-check-mine"] {
         tool(&web, "stdio", "wallet_create", json!({ "label": label })).await;
     }
-    tool(&web, "stdio", "wallet_create", json!({ "label": "mine" })).await;
     let advisory = post(&web, "/api/advisory", json!({})).await;
     assert_eq!(advisory["all_defended"], true, "{advisory:#}");
     let report = secrets(&advisory);
@@ -344,7 +351,7 @@ async fn advisory_check_cleans_up_after_itself_and_others() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|s| s["observed"] == "deleted 2 leftover check wallet(s)"),
+            .any(|s| s["observed"] == "deleted 1 leftover check wallet(s)"),
         "{report:#}"
     );
     // The log step says how much was searched.
@@ -359,13 +366,22 @@ async fn advisory_check_cleans_up_after_itself_and_others() {
         "{report:#}"
     );
     let listed = tool(&web, "pq", "wallet_list", json!({})).await;
-    assert_eq!(advisory_wallets(&listed), Vec::<String>::new());
-    // Only the check's own wallets were touched.
-    assert_eq!(listed["result"]["structuredContent"]["count"], 1);
-    assert_eq!(
-        listed["result"]["structuredContent"]["wallets"][0]["label"],
-        "mine"
-    );
+    // Only the check's own wallet went; both of the person's are still there.
+    let mut labels: Vec<&str> = listed["result"]["structuredContent"]["wallets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|w| w["label"].as_str())
+        .collect();
+    labels.sort_unstable();
+    assert_eq!(labels, ["advisory-check-mine", "mine"]);
+    tool(
+        &web,
+        "stdio",
+        "wallet_delete",
+        json!({ "wallet": "advisory-check-mine" }),
+    )
+    .await;
 
     // A browser that gives up half way: wherever the check was when the
     // request was dropped, its wallet goes, and the next run is not harmed.
