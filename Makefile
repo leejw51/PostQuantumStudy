@@ -112,7 +112,7 @@ cli: build ## Chat with a model that uses the MCP tools (XAI_API_KEY, ANTHROPIC_
 	@target/debug/pq-cli chat $(ARGS)
 
 hooks: ## Install the git pre-commit hook that refuses API keys
-	@printf '#!/bin/sh\n# A branch from before the script existed has nothing to run.\n[ -x scripts/check-secrets.sh ] || exit 0\nexec scripts/check-secrets.sh\n' > .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit && echo "installed .git/hooks/pre-commit"
+	@printf '%s\n' '#!/bin/sh' '# Refuse API keys. A branch from before the script existed has nothing to run.' 'if [ ! -f scripts/check-secrets.sh ]; then' '  echo "pre-commit: scripts/check-secrets.sh is missing, so nothing was checked for keys" >&2' '  exit 0' 'fi' 'exec sh scripts/check-secrets.sh' > .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit && echo "installed .git/hooks/pre-commit"
 
 build: ## Build server, CLI and web backend
 	cargo build --workspace

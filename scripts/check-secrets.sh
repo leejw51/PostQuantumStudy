@@ -18,24 +18,33 @@ else
 fi
 
 found=0
-# Key shapes: xAI, Anthropic, OpenAI, generic bearer tokens, private key blocks.
-# Also other common tokens, and NAME_API_KEY / NAME_TOKEN / NAME_SECRET
-# assigned a long literal (so a key with no fixed prefix is caught where it
-# is set).
-SHAPES='(xai-|sk-ant-|sk-proj-|sk-)[A-Za-z0-9_-]{24,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}|AIza[0-9A-Za-z_-]{30,}|xox[baprs]-[A-Za-z0-9-]{20,}|[A-Z][A-Z0-9_]*(API_KEY|TOKEN|SECRET)[[:space:]]*[=:][[:space:]]*["'"'"']?[A-Za-z0-9_/+-]{24,}'
-if content | grep -Eq "$SHAPES"; then
+# The text to search is saved once in a private temporary file. It is what
+# is about to be committed, not a key; keys reach grep on standard input.
+WORK="$(mktemp)"
+trap 'rm -f "$WORK"' EXIT
+content >"$WORK"
+
+# Key shapes with a fixed prefix: xAI, Anthropic, OpenAI, AWS, GitHub, Google,
+# Slack, and private key blocks.
+SHAPES='(xai-|sk-ant-|sk-proj-|sk-)[A-Za-z0-9_-]{24,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}|AIza[0-9A-Za-z_-]{30,}|xox[baprs]-[A-Za-z0-9-]{20,}'
+if grep -Eq "$SHAPES" "$WORK"; then
   echo "check-secrets: something shaped like an API key or private key is in the $what"
   found=1
 fi
-# The real values, if this shell has them.
+# A name that says key, token, secret or password, assigned a long literal:
+# TOKEN=..., "MY_API_KEY": "...", aws_secret_access_key = ... (any case).
+# To spare ordinary code, the value must hold a digit and no slash, so a
+# path or a function name is not taken for a key.
+ASSIGNED='[A-Za-z0-9_]*(api_?key|token|secret|passw(or)?d|access_key)[A-Za-z0-9_]*["'"'"']?[[:space:]]*[=:][[:space:]]*["'"'"']?[A-Za-z0-9_+.-]{24,}'
+if grep -Eio "$ASSIGNED" "$WORK" | grep -Eq '[=:][[:space:]]*["'"'"']?[A-Za-z_+.-]*[0-9]'; then
+  echo "check-secrets: a key, token, secret or password is assigned a long literal value in the $what"
+  found=1
+fi
+# The real values, if this shell has them. `printf` is part of the shell, so
+# the value goes down a pipe: never on a command line, never in a file.
 for name in XAI_API_KEY ANTHROPIC_API_KEY MYANTHROPIC_API_KEY OPENAI_API_KEY MUSE_API_KEY PQ_MCP_TOKEN; do
   eval "value=\${$name:-}"
-  # The value reaches grep through a file descriptor, not as an argument,
-  # so it never shows on a process command line.
-  if [ "${#value}" -ge 12 ] && content | grep -Fq -f /dev/fd/3 3<<KEY
-$value
-KEY
-  then
+  if [ "${#value}" -ge 12 ] && printf '%s\n' "$value" | grep -Fq -f - "$WORK"; then
     echo "check-secrets: the value of \$$name is in the $what"
     found=1
   fi
