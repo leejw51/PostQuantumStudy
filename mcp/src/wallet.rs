@@ -83,6 +83,14 @@ impl Wallet {
     pub fn from_mnemonic_index(phrase: &str, index: u32) -> Result<Self, String> {
         let mnemonic =
             Mnemonic::parse(phrase.trim()).map_err(|e| format!("invalid mnemonic: {e}"))?;
+        // BIP-39 also allows 12 to 21 words. Those carry 128 to 224 bits,
+        // too little for an ML-DSA-87 key, so only 24 words are accepted.
+        if mnemonic.word_count() != 24 {
+            return Err(format!(
+                "invalid mnemonic: {} words, this wallet needs 24",
+                mnemonic.word_count()
+            ));
+        }
         Ok(Self::from_parsed(mnemonic, index))
     }
 
@@ -322,6 +330,10 @@ mod tests {
         assert_eq!(a.public_key(), b.public_key());
         assert_eq!(a.sign(b"x"), b.sign(b"x"));
         assert!(Wallet::from_mnemonic("not a real mnemonic").is_err());
+        // A valid 12-word phrase is still refused: 128 bits is too few here.
+        let twelve = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+        let refused = Wallet::from_mnemonic(twelve).err().unwrap_or_default();
+        assert!(refused.contains("needs 24"), "{refused}");
     }
 
     #[test]
