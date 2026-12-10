@@ -726,8 +726,8 @@ pub async fn run(c: &mut McpClient) -> Vec<Check> {
             expect(
                 !o.is_error
                     && v["all_defended"] == true
-                    && v["executed"] == 6
-                    && v["reports"].as_array().is_some_and(|a| a.len() == 7),
+                    && v["executed"] == 7
+                    && v["reports"].as_array().is_some_and(|a| a.len() == 8),
                 v["summary"].as_str().unwrap_or_default().to_string(),
                 short(v),
             )
@@ -735,7 +735,7 @@ pub async fn run(c: &mut McpClient) -> Vec<Check> {
     );
     r.check(
         "progress notifications during crack_run",
-        progress.len() == 7 && progress.windows(2).all(|w| w[0] < w[1]),
+        progress.len() == 8 && progress.windows(2).all(|w| w[0] < w[1]),
         format!("progress values {progress:?}"),
     );
     r.check(

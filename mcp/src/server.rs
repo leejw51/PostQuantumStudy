@@ -378,7 +378,7 @@ pub fn all_tools() -> Vec<Tool> {
         tool(
             "crack_run",
             "Crack a security assumption",
-            "Play the attacker against the post-quantum channel code: downgrade, mitm, replay, tamper, reorder, canonical (non-canonical encodings, the ABEL-001 edge cases), or classical (explained, not executed). 'all' runs every demo and reports progress.",
+            "Play the attacker against the post-quantum channel code: downgrade, mitm, replay, tamper, reorder, canonical (non-canonical encodings, the ABEL-001 edge cases), oversize (oversized frames, the ABEL-004 edge cases), or classical (explained, not executed). 'all' runs every demo and reports progress.",
             schema(
                 json!({ "demo": { "type": "string", "enum": crack_choices(), "description": "Which demo" } }),
                 &["demo"],
@@ -772,7 +772,7 @@ impl PqServer {
                 "crack_assumptions",
                 Some("Run the crack demos and explain which security assumption each one attacks"),
                 Some(vec![PromptArgument::new("demo")
-                    .with_description("downgrade, mitm, replay, tamper, reorder, canonical, classical or all")
+                    .with_description("downgrade, mitm, replay, tamper, reorder, canonical, oversize, classical or all")
                     .with_required(false)]),
             )
             .with_title("Crack the security assumptions"),

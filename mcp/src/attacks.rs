@@ -15,8 +15,8 @@ use crate::channel::{
     self,
     handshake::{server_respond, ClientHandshake, ClientHello, ServerHello},
     io::{read_msg, write_msg},
-    ChannelConfig, ChannelError, ClientPolicy, Identity, ServerPin, SUITE_X25519_MLKEM768,
-    SUITE_X25519_ONLY,
+    ChannelConfig, ChannelError, ClientPolicy, Identity, ServerPin, MAX_FRAME,
+    SUITE_X25519_MLKEM768, SUITE_X25519_ONLY,
 };
 
 pub trait Stream: AsyncRead + AsyncWrite + Unpin + Send {}
@@ -130,6 +130,7 @@ pub const DEMOS: &[&str] = &[
     "tamper",
     "reorder",
     "canonical",
+    "oversize",
     "classical",
 ];
 
@@ -143,6 +144,7 @@ pub async fn run(id: &str, target: &Target) -> Result<Report, String> {
         "tamper" => tamper(target).await,
         "reorder" => reorder(target).await,
         "canonical" => canonical(target).await,
+        "oversize" => oversize(target).await,
         "classical" => classical(),
         other => return Err(format!("unknown demo {other:?}; choose one of {DEMOS:?}")),
     };
@@ -485,6 +487,78 @@ async fn tamper(target: &Target) -> Report {
                 }
                 Err(e) => r.steps.push(step(attempt, e.to_string(), false)),
             },
+            Err(e) => r
+                .steps
+                .push(step(attempt, format!("no session: {e}"), false)),
+        }
+    }
+    r
+}
+
+/// ABEL-004 class: a length field the receiver trusts before checking it.
+async fn oversize(target: &Target) -> Report {
+    let mut r = blank(
+        "oversize",
+        &["A6", "A7"],
+        "Oversized frame (ABEL-004 edge cases)",
+        "Announce a frame far larger than allowed and send only a few bytes, to make the server reserve the memory first. In Abelian an oversized P2P message did exactly that.",
+        "The length prefix is checked against the 1 MiB limit before any buffer is allocated, so the session closes on the 4-byte prefix alone. Frames too short to hold a tag are refused the same way.",
+    );
+    match session(target).await {
+        Ok((mut reader, mut writer)) => {
+            let _ = writer.send(PROBE).await;
+            r.steps
+                .push(expect_reply(&mut reader, "control: send a genuine encrypted request").await);
+        }
+        Err(e) => r
+            .steps
+            .push(step("open a session", format!("failed: {e}"), false)),
+    }
+    // Before the handshake: the very first bytes a stranger can send.
+    let attempt = "as the first message, announce a 4 GiB ClientHello and send 8 bytes of it";
+    r.steps.push(match target.dial().await {
+        Ok(mut stream) => {
+            use tokio::io::AsyncWriteExt;
+            let mut bytes = u32::MAX.to_be_bytes().to_vec();
+            bytes.extend_from_slice(&[0u8; 8]);
+            let _ = stream.write_all(&bytes).await;
+            let _ = stream.flush().await;
+            match tokio::time::timeout(TIMEOUT, read_msg(&mut stream)).await {
+                Ok(Ok(reply)) => step(
+                    attempt,
+                    format!("server ANSWERED with {} bytes", reply.len()),
+                    false,
+                ),
+                Ok(Err(e)) => step(
+                    attempt,
+                    format!("no ServerHello, connection closed ({e})"),
+                    true,
+                ),
+                Err(_) => step(
+                    attempt,
+                    "no reply within 5 s, but the connection stayed open: the server is waiting for 4 GiB",
+                    false,
+                ),
+            }
+        }
+        Err(e) => step(attempt, format!("could not connect: {e}"), false),
+    });
+    for (what, len) in [
+        ("4 GiB (length prefix 0xFFFFFFFF)", u32::MAX),
+        ("1 MiB + 1 byte, one over the limit", MAX_FRAME as u32 + 1),
+        ("0 bytes, too short to hold the 16-byte tag", 0),
+        ("15 bytes, one short of a tag", 15),
+    ] {
+        let attempt = format!("announce a frame of {what} and send 8 bytes of it");
+        match session(target).await {
+            Ok((mut reader, mut writer)) => {
+                let mut frame = len.to_be_bytes().to_vec();
+                frame.extend_from_slice(&[0u8; 8]);
+                let _ = writer.send_raw(&frame).await;
+                // Our side stays open: a server that waited for the rest of
+                // the announced frame would show up here as a timeout.
+                r.steps.push(expect_closed(&mut reader, &attempt).await);
+            }
             Err(e) => r
                 .steps
                 .push(step(attempt, format!("no session: {e}"), false)),

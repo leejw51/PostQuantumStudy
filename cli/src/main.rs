@@ -110,7 +110,7 @@ enum Command {
     /// Crack the security assumptions. Default: through the crack_run tool.
     /// With --live: attack the PQ listener at --addr directly from this process
     Crack {
-        /// downgrade, mitm, replay, tamper, reorder, canonical, classical or all
+        /// downgrade, mitm, replay, tamper, reorder, canonical, oversize, classical or all
         #[arg(default_value = "all")]
         demo: String,
         #[arg(long)]

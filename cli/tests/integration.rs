@@ -428,7 +428,7 @@ async fn crack_demos_against_the_live_pq_listener() {
             assert!(r.defended, "{}: {:#?}", r.id, r.steps);
         }
     }
-    assert_eq!(reports.iter().filter(|r| r.executed).count(), 6);
+    assert_eq!(reports.iter().filter(|r| r.executed).count(), 7);
     let mut c = McpClient::connect(server.pq())
         .await
         .expect("server survived the attacks");
@@ -736,7 +736,7 @@ fn cli_demo_selftest_and_crack_over_every_transport() {
         let (ok, out, err) = run(&["crack"]);
         assert!(ok, "{t:?} crack: {err}");
         assert!(
-            out.contains("6 of 6 executed attacks were refused"),
+            out.contains("7 of 7 executed attacks were refused"),
             "{out}"
         );
         assert!(out.contains("EXPLAINED (not executed)"));
@@ -757,7 +757,7 @@ fn cli_demo_selftest_and_crack_over_every_transport() {
         ],
     );
     assert!(ok, "{err}");
-    assert_eq!(out.matches("] DEFENDED").count(), 6, "{out}");
+    assert_eq!(out.matches("] DEFENDED").count(), 7, "{out}");
     assert!(out.contains("live server at"));
 
     // Trust on first use: warns once, remembers, then pins.
