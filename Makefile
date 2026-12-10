@@ -57,8 +57,11 @@ start: build web-build $(SUPERVISOR)/supervisord ## Start the MCP server and the
 	@if $(SUPERVISORCTL) pid >/dev/null 2>&1; then \
 	  echo "already running: restarting with the current settings"; \
 	  $(SUPERVISORCTL) shutdown >/dev/null; \
-	  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do \
-	    $(SUPERVISORCTL) pid >/dev/null 2>&1 || break; sleep 0.5; \
+	  old=$$(cat $(RUN)/supervisord.pid 2>/dev/null); \
+	  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do \
+	    if [ -n "$$old" ] && kill -0 "$$old" 2>/dev/null; then sleep 0.5; \
+	    elif [ -S $(RUN)/supervisor.sock ]; then sleep 0.5; \
+	    else break; fi; \
 	  done; \
 	fi
 	@$(SUPERVISOR_ENV) $(SUPERVISOR)/supervisord -c supervisord.conf
@@ -108,7 +111,7 @@ cli: build ## Chat with a model that uses the MCP tools (XAI_API_KEY, ANTHROPIC_
 	@target/debug/pq-cli chat $(ARGS)
 
 hooks: ## Install the git pre-commit hook that refuses API keys
-	@printf '#!/bin/sh\nexec scripts/check-secrets.sh\n' > .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit && echo "installed .git/hooks/pre-commit"
+	@printf '#!/bin/sh\n# A branch from before the script existed has nothing to run.\n[ -x scripts/check-secrets.sh ] || exit 0\nexec scripts/check-secrets.sh\n' > .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit && echo "installed .git/hooks/pre-commit"
 
 build: ## Build server, CLI and web backend
 	cargo build --workspace
