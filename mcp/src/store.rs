@@ -16,6 +16,7 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
 };
+use zeroize::Zeroizing;
 
 use serde::{Deserialize, Serialize};
 
@@ -27,7 +28,9 @@ use crate::{
 pub const ENV_HOME: &str = "PQSTUDY_HOME";
 pub const DEFAULT_DIR: &str = ".postquantumstudy";
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// One stored wallet. `Debug` leaves the mnemonic out, and the mnemonic is
+/// wiped from memory when the record is dropped.
+#[derive(Clone, Serialize, Deserialize)]
 pub struct WalletRecord {
     /// EIP-55 address; also the file name and the wallet id.
     pub address: String,
@@ -38,7 +41,17 @@ pub struct WalletRecord {
     /// Hex public encryption bundle (secp256k1 || ML-KEM-1024, 1601 bytes).
     pub encryption_key: String,
     /// The secret. Never returned by any tool except `wallet_export_mnemonic`.
-    pub mnemonic: String,
+    pub mnemonic: Zeroizing<String>,
+}
+
+impl std::fmt::Debug for WalletRecord {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WalletRecord")
+            .field("address", &self.address)
+            .field("label", &self.label)
+            .field("mnemonic", &"<redacted>")
+            .finish_non_exhaustive()
+    }
 }
 
 impl WalletRecord {
@@ -71,7 +84,7 @@ impl WalletRecord {
 struct IdentityFile {
     algorithm: String,
     fingerprint: String,
-    seed: String,
+    seed: Zeroizing<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -143,7 +156,7 @@ impl Store {
             encryption_key: hex::encode(wallet.encryption_public_key()),
             mnemonic: wallet.mnemonic(),
         };
-        let json = serde_json::to_vec_pretty(&record).map_err(|e| e.to_string())?;
+        let json = Zeroizing::new(serde_json::to_vec_pretty(&record).map_err(|e| e.to_string())?);
         write_private(&self.wallet_path(&address), &json)?;
         Ok(record)
     }
@@ -157,7 +170,9 @@ impl Store {
             if path.extension().and_then(|e| e.to_str()) != Some("json") {
                 continue;
             }
-            let Ok(bytes) = fs::read(&path) else { continue };
+            let Ok(bytes) = fs::read(&path).map(Zeroizing::new) else {
+                continue;
+            };
             match serde_json::from_slice::<WalletRecord>(&bytes) {
                 Ok(record) => out.push(record),
                 Err(e) => tracing::warn!("skipping unreadable wallet file {}: {e}", path.display()),
@@ -189,22 +204,27 @@ impl Store {
     /// on first use.
     pub fn load_or_create_identity(&self, name: &str) -> Result<Identity, String> {
         let path = self.dir.join(format!("{name}_identity.json"));
-        if let Ok(bytes) = fs::read(&path) {
+        if let Ok(bytes) = fs::read(&path).map(Zeroizing::new) {
             let file: IdentityFile =
                 serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
-            let seed: [u8; SEED_LEN] = hex::decode(&file.seed)
-                .ok()
-                .and_then(|s| s.try_into().ok())
-                .ok_or_else(|| format!("{}: bad seed", path.display()))?;
+            let decoded = Zeroizing::new(
+                hex::decode(file.seed.as_str())
+                    .map_err(|_| format!("{}: bad seed", path.display()))?,
+            );
+            let mut seed = Zeroizing::new([0u8; SEED_LEN]);
+            if decoded.len() != SEED_LEN {
+                return Err(format!("{}: bad seed", path.display()));
+            }
+            seed.copy_from_slice(&decoded);
             return Ok(Identity::from_seed(&seed));
         }
         let identity = Identity::generate().map_err(|e| e.to_string())?;
         let file = IdentityFile {
             algorithm: "Ed25519+ML-DSA-65".into(),
             fingerprint: identity.public().fingerprint_hex(),
-            seed: hex::encode(identity.seed()),
+            seed: Zeroizing::new(hex::encode(identity.seed())),
         };
-        let json = serde_json::to_vec_pretty(&file).map_err(|e| e.to_string())?;
+        let json = Zeroizing::new(serde_json::to_vec_pretty(&file).map_err(|e| e.to_string())?);
         write_private(&path, &json)?;
         Ok(identity)
     }
@@ -294,6 +314,21 @@ mod tests {
     }
 
     #[test]
+    fn debug_output_never_contains_the_mnemonic() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let r = store
+            .add_wallet(&Wallet::from_entropy(&[7; 32]), None)
+            .unwrap();
+        let shown = format!("{r:?} {r:#?}");
+        assert!(shown.contains("<redacted>"));
+        for word in r.mnemonic.split(' ') {
+            assert!(!shown.contains(&format!(" {word} ")), "{word} leaked");
+        }
+        assert!(!shown.contains(r.mnemonic.as_str()));
+    }
+
+    #[test]
     fn public_json_never_contains_the_mnemonic() {
         let (_dir, store) = store();
         let r = store
@@ -303,7 +338,7 @@ mod tests {
         for v in [r.public_json(), r.summary_json()] {
             let text = v.to_string();
             assert!(!text.contains("mnemonic"));
-            assert!(!text.contains(&r.mnemonic));
+            assert!(!text.contains(r.mnemonic.as_str()));
             assert!(!text.contains(&format!("\"{first_word} ")));
         }
     }

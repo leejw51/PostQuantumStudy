@@ -34,6 +34,7 @@ use ml_kem::{
 };
 use sha2::Sha256;
 use sha3::{Digest, Sha3_256, Sha3_512};
+use zeroize::{Zeroize, Zeroizing};
 
 /// First byte of a hybrid envelope (the messenger's v2 uses 0x76).
 pub const ENVELOPE_V3: u8 = 0x77;
@@ -75,12 +76,16 @@ impl EnvelopeKeys {
             }
             scalar = Sha3_256::digest(scalar);
         };
+        scalar.as_mut_slice().zeroize();
         // ML-KEM takes a 64-byte seed (d || z, FIPS 203).
-        let kem_seed = Sha3_512::new()
+        let mut kem_seed = Sha3_512::new()
             .chain_update(KEM_DOMAIN)
             .chain_update(seed)
             .finalize();
-        let kem = DecapsulationKey::from_seed(Array::try_from(&kem_seed[..]).expect("64 bytes"));
+        let mut kem_seed_array = Array::try_from(&kem_seed[..]).expect("64 bytes");
+        kem_seed.as_mut_slice().zeroize();
+        let kem = DecapsulationKey::from_seed(kem_seed_array);
+        kem_seed_array.as_mut_slice().zeroize();
         Self { ecdh, kem }
     }
 
@@ -109,7 +114,7 @@ impl EnvelopeKeys {
         let ct = Ciphertext::try_from(kem_ct).map_err(|_| "invalid ML-KEM ciphertext")?;
         // ML-KEM never fails here: a wrong ciphertext yields a pseudorandom
         // key (implicit rejection), and the AEAD tag check below refuses it.
-        let kem_shared = self.kem.decapsulate(&ct);
+        let mut kem_shared = self.kem.decapsulate(&ct);
 
         let key = derive_key(
             ecdh_shared.raw_secret_bytes(),
@@ -119,8 +124,9 @@ impl EnvelopeKeys {
             kem_ct,
             context,
         );
+        kem_shared.as_mut_slice().zeroize();
         let (nonce, ciphertext) = sealed.split_at(NONCE_LEN);
-        XChaCha20Poly1305::new_from_slice(&key)
+        XChaCha20Poly1305::new_from_slice(&key[..])
             .map_err(|_| "invalid key")?
             .decrypt(
                 XNonce::from_slice(nonce),
@@ -171,8 +177,9 @@ pub fn seal_with_entropy(
         &Array::try_from(kem_pub).map_err(|_| "invalid recipient ML-KEM key")?,
     )
     .map_err(|_| "invalid recipient ML-KEM key")?;
-    let m = B32::try_from(kem_m).expect("32 bytes");
-    let (kem_ct, kem_shared) = ek.encapsulate_deterministic(&m);
+    let mut m = B32::try_from(kem_m).expect("32 bytes");
+    let (kem_ct, mut kem_shared) = ek.encapsulate_deterministic(&m);
+    m.as_mut_slice().zeroize();
 
     let key = derive_key(
         ecdh_shared.raw_secret_bytes(),
@@ -182,7 +189,8 @@ pub fn seal_with_entropy(
         &kem_ct,
         context,
     );
-    let ciphertext = XChaCha20Poly1305::new_from_slice(&key)
+    kem_shared.as_mut_slice().zeroize();
+    let ciphertext = XChaCha20Poly1305::new_from_slice(&key[..])
         .map_err(|_| "invalid key")?
         .encrypt(
             XNonce::from_slice(nonce),
@@ -213,8 +221,8 @@ fn derive_key(
     recipient_bundle: &[u8],
     kem_ciphertext: &[u8],
     context: &str,
-) -> [u8; 32] {
-    let mut ikm = [0u8; 64];
+) -> Zeroizing<[u8; 32]> {
+    let mut ikm = Zeroizing::new([0u8; 64]);
     ikm[..32].copy_from_slice(ecdh_shared);
     ikm[32..].copy_from_slice(kem_shared);
     let mut info = Vec::with_capacity(
@@ -224,9 +232,9 @@ fn derive_key(
     info.extend_from_slice(recipient_bundle);
     info.extend_from_slice(kem_ciphertext);
     info.extend_from_slice(context.as_bytes());
-    let mut key = [0u8; 32];
-    hkdf::Hkdf::<Sha256>::new(Some(HKDF_SALT), &ikm)
-        .expand(&info, &mut key)
+    let mut key = Zeroizing::new([0u8; 32]);
+    hkdf::Hkdf::<Sha256>::new(Some(HKDF_SALT), &ikm[..])
+        .expand(&info, key.as_mut_slice())
         .expect("32 bytes is a valid HKDF-SHA256 length");
     key
 }

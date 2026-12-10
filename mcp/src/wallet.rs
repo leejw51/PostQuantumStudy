@@ -19,6 +19,7 @@ use ml_dsa::{
     EncodedVerifyingKey, MlDsa87, Seed, Signature, SigningKey, VerifyingKey,
 };
 use sha3::{Digest, Keccak256, Sha3_256};
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::envelope;
 
@@ -38,17 +39,27 @@ pub const SIGNATURE_LEN: usize = 4627;
 const SEED_DOMAIN: &[u8] = b"test-quantum/ml-dsa-87/seed/v1";
 
 /// A post-quantum wallet: mnemonic + ML-DSA-87 key pair.
+///
+/// No `Debug`. Dropping it wipes the mnemonic here; the signing key and the
+/// envelope keys wipe themselves (`ZeroizeOnDrop` in `ml-dsa`, `ml-kem`,
+/// `k256`).
 pub struct Wallet {
     mnemonic: Mnemonic,
     signing_key: SigningKey<MlDsa87>,
     envelope_keys: envelope::EnvelopeKeys,
 }
 
+impl Drop for Wallet {
+    fn drop(&mut self) {
+        self.mnemonic.zeroize();
+    }
+}
+
 impl Wallet {
     /// Create a new random wallet from OS entropy.
     pub fn random() -> Result<Self, String> {
-        let mut entropy = [0u8; 32];
-        fill_random(&mut entropy)?;
+        let mut entropy = Zeroizing::new([0u8; 32]);
+        fill_random(entropy.as_mut_slice())?;
         Ok(Self::from_entropy(&entropy))
     }
 
@@ -66,23 +77,27 @@ impl Wallet {
     }
 
     fn from_parsed(mnemonic: Mnemonic) -> Self {
-        let bip39_seed = mnemonic.to_seed("");
+        // Every intermediate secret is wiped before this function returns.
+        let bip39_seed = Zeroizing::new(mnemonic.to_seed(""));
         let mut h = Sha3_256::new();
         h.update(SEED_DOMAIN);
-        h.update(bip39_seed);
-        let digest = h.finalize();
+        h.update(&bip39_seed[..]);
+        let mut digest = h.finalize();
         let mut xi = Seed::default();
         xi.copy_from_slice(&digest);
+        digest.as_mut_slice().zeroize();
         let signing_key = SigningKey::<MlDsa87>::from_seed(&xi);
+        xi.as_mut_slice().zeroize();
         Self {
             mnemonic,
             signing_key,
-            envelope_keys: envelope::EnvelopeKeys::from_seed(&bip39_seed),
+            envelope_keys: envelope::EnvelopeKeys::from_seed(&bip39_seed[..]),
         }
     }
 
-    pub fn mnemonic(&self) -> String {
-        self.mnemonic.to_string()
+    /// The secret phrase. The returned copy wipes itself when dropped.
+    pub fn mnemonic(&self) -> Zeroizing<String> {
+        Zeroizing::new(self.mnemonic.to_string())
     }
 
     /// Encoded ML-DSA-87 public key (2592 bytes).
