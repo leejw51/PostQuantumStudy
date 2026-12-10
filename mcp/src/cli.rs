@@ -132,7 +132,15 @@ fn log_filter(requested: Option<&str>) -> tracing_subscriber::EnvFilter {
         .unwrap_or("warn,pq_mcp=info")
         .split(',')
         .map(str::trim)
-        .filter(|directive| !directive.is_empty() && !directive.starts_with("rmcp"))
+        // `[span]=level` has no target: it switches a level on inside a span,
+        // and the library's request handling runs inside one. Field and span
+        // filters are dropped whole; plain `target=level` is all that is kept.
+        .filter(|directive| {
+            !directive.is_empty()
+                && !directive.to_ascii_lowercase().starts_with("rmcp")
+                && !directive.contains('[')
+                && !directive.contains('{')
+        })
         .collect();
     // Quiet by default: the library's info lines are session chatter. Asking
     // for more detail anywhere raises it to info, and never further.

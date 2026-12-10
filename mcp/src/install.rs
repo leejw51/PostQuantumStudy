@@ -281,7 +281,7 @@ SAMPLE PROMPTS
     > Verify that signature against the message and alice's public key.
     > Change one word of the message and verify again. It should fail.
 
-  Encrypt to a wallet (hybrid X25519 + ML-KEM envelope)
+  Encrypt to a wallet (hybrid secp256k1 ECDH + ML-KEM-1024 envelope)
     > Seal the text "meet at noon" for alice with context "notes", then open it.
 
   Test the security assumptions
