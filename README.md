@@ -42,6 +42,65 @@ First time only: `rustup target add wasm32-unknown-unknown` and
 `cargo install trunk`. `make start` listens on every interface with no login
 and prints the Tailscale addresses; `make start BIND=127.0.0.1` keeps it local.
 
+## 2. Install MCP
+
+Quick start connects Claude Code to a running server. This installs the
+server as a local program instead, so nothing needs to be running: Claude
+Code starts it when it needs it.
+
+**1. Get the source and install**
+
+```sh
+git clone https://github.com/leejw51/PostQuantumStudy.git
+cd PostQuantumStudy
+make install
+```
+
+`make install` builds `pqmcp`, copies it to `~/.postquantumstudy/bin/pqmcp`,
+registers it with Claude Code, and prints sample prompts. It needs Rust
+(stable) and Claude Code; it does not need `trunk`.
+
+**2. Check**
+
+```sh
+claude mcp list        # pqmcp: ... stdio - ✔ Connected
+```
+
+Or start `claude` and type `/mcp`.
+
+**3. Use**
+
+```
+> Create a post-quantum wallet called alice and show me its address.
+> Create the second wallet of alice's mnemonic (wallet index 1) and call it alice-2.
+> Sign the message "I approve transfer 42" with alice-2.
+> Verify that signature against the message and alice-2's public key and address.
+> Seal the text "meet at noon" for alice-2 with context "notes", then open it.
+> Run all the crack demos and tell me which security assumption each one tests.
+```
+
+**4. Remove**
+
+```sh
+make uninstall         # unregisters and deletes the copy; wallets are kept
+```
+
+Options and other hosts:
+
+| | |
+|---|---|
+| All your projects, not only this folder | `make install SCOPE=user` |
+| Share with a team through `.mcp.json` | `make install SCOPE=project` |
+| See what it would do, change nothing | `pqmcp install --print` |
+| The sample prompts again | `pqmcp guide` |
+| Every command | `pqmcp help` |
+| By hand | `cargo build --release -p pq-mcp --bin pqmcp`, then `claude mcp add pqmcp -- /full/path/to/target/release/pqmcp stdio` |
+| Another MCP host | register the command `pqmcp stdio`, or the URL `http://127.0.0.1:8787/mcp` from `make start` |
+
+Claude Code reaches the installed server over a local pipe, which is
+plaintext. What Claude reads from a tool goes to the model provider, so do
+not ask it to export a mnemonic you care about.
+
 | Folder | What | Binary |
 |---|---|---|
 | `mcp/` | MCP server, hybrid channel, wallet, attack demos | `pq-mcp` |
@@ -51,39 +110,6 @@ and prints the Tailscale addresses; `make start BIND=127.0.0.1` keeps it local.
 
 Wallets and identities are stored in `~/.postquantumstudy` (override with
 `--data-dir` or `$PQSTUDY_HOME`).
-
-## Use it from Claude Code
-
-```sh
-make install        # builds pqmcp, registers it with Claude Code, prints sample prompts
-```
-
-The program is `pqmcp`:
-
-| Command | What it does |
-|---|---|
-| `pqmcp` | the MCP server on stdin/stdout (what Claude Code starts) |
-| `pqmcp install` | copies itself to `~/.postquantumstudy/bin/pqmcp`, runs `claude mcp add`, prints how to use it |
-| `pqmcp guide` | the sample prompts again |
-| `pqmcp uninstall` | unregisters and deletes the copy; wallets are kept |
-| `pqmcp help` | every command (`http`, `pq`, `serve`, `identity`, ...) |
-
-`install` takes `--scope local` (this project only, the default), `user` (all
-your projects) or `project` (shared `.mcp.json`), and `--print` to only show
-what it would do. Then start `claude`, check `/mcp`, and ask in plain words:
-
-```
-> Create a post-quantum wallet called alice and show me its address.
-> Sign the message "I approve transfer 42" with the alice wallet.
-> Verify that signature against the message and alice's public key.
-> Change one word of the message and verify again. It should fail.
-> Seal the text "meet at noon" for alice with context "notes", then open it.
-> Run all the crack demos and tell me which assumption each one tests.
-```
-
-Claude Code reaches the server over a local pipe, which is plaintext. What
-Claude reads from a tool goes to the model provider. (`pq-mcp` is the same
-program under its older name; the test tools use that one.)
 
 ## Checklist
 
