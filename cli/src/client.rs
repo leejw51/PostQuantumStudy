@@ -843,8 +843,6 @@ impl McpClient {
     }
 }
 
-/// Take every complete server-sent event out of `buffer` and return the
-/// JSON-RPC messages they carry.
 /// The HTTP client for an MCP server at `url`. A proxy configured in the
 /// environment is for the outside world: a server on this machine is reached
 /// directly, or `http_proxy` would break every local call.
@@ -859,18 +857,19 @@ fn http_client_for(url: &str) -> reqwest::Client {
 }
 
 pub(crate) fn is_local_url(url: &str) -> bool {
-    let authority = url
-        .split("://")
-        .nth(1)
-        .unwrap_or(url)
-        .split('/')
-        .next()
-        .unwrap_or_default();
-    let host = match authority.rsplit_once(':') {
-        Some((host, port)) if !port.is_empty() && port.chars().all(|c| c.is_ascii_digit()) => host,
-        _ => authority,
+    // A real URL parser: it handles case, a trailing dot, `user@host`,
+    // every spelling of an IPv6 address and the whole 127.0.0.0/8 range.
+    let Ok(url) = reqwest::Url::parse(url) else {
+        return false;
     };
-    matches!(host, "localhost" | "127.0.0.1" | "[::1]" | "0.0.0.0")
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    match host.parse::<std::net::IpAddr>() {
+        Ok(ip) => ip.is_loopback() || ip.is_unspecified(),
+        Err(_) => host.trim_end_matches('.').eq_ignore_ascii_case("localhost"),
+    }
 }
 
 /// Take every complete server-sent event out of `buffer` and parse its data.
@@ -934,6 +933,11 @@ mod sse_tests {
             "http://localhost/mcp",
             "http://[::1]:9/mcp",
             "http://0.0.0.0:1/mcp",
+            "http://LOCALHOST:1/mcp",
+            "http://localhost.:1/mcp",
+            "http://user@localhost:1/mcp",
+            "http://[0:0:0:0:0:0:0:1]:1/mcp",
+            "http://127.0.0.2:1/mcp",
         ] {
             assert!(is_local_url(local), "{local}");
         }
@@ -941,6 +945,9 @@ mod sse_tests {
             "http://100.64.0.7:8787/mcp",
             "https://example.com/mcp",
             "http://127.0.0.1.example.com/mcp",
+            "http://localhost@example.com/mcp",
+            "http:example.com/x://localhost/",
+            "localhost:8787",
         ] {
             assert!(!is_local_url(remote), "{remote}");
         }

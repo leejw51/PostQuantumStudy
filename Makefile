@@ -62,6 +62,7 @@ start: build web-build $(SUPERVISOR)/supervisord ## Start the MCP server and the
 	    if [ -n "$$old" ] && kill -0 "$$old" 2>/dev/null; then sleep 0.5; \
 	    elif [ -S $(RUN)/supervisor.sock ]; then sleep 0.5; \
 	    else break; fi; \
+	    [ "$$i" = 30 ] && echo "the old supervisor is still shutting down after 15 s; if the start below fails, run make stop and try again"; \
 	  done; \
 	fi
 	@$(SUPERVISOR_ENV) $(SUPERVISOR)/supervisord -c supervisord.conf
@@ -131,7 +132,7 @@ testanthropic: testclaude ## Same as `make testclaude`
 testai: build ## The same with another provider: make testai PROVIDER=muse|anthropic|openai|xai
 	@scripts/test-ai.sh $(or $(PROVIDER),xai)
 
-check: ## Quality gates: fmt, clippy -D warnings, tests
+check: ## Quality gates: no API keys in tracked files, fmt, clippy -D warnings, tests
 	scripts/check-secrets.sh --all
 	cargo fmt --all --check
 	cd web/frontend && cargo fmt --check

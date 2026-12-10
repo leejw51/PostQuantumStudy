@@ -427,6 +427,27 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
+    fn opening_only_tightens_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let dir = tempfile::tempdir().unwrap();
+        // Too open: tightened.
+        let open = dir.path().join("open");
+        fs::create_dir_all(open.join("wallets")).unwrap();
+        fs::set_permissions(&open, fs::Permissions::from_mode(0o777)).unwrap();
+        Store::open(&open).unwrap();
+        assert_eq!(mode(&open), 0o700);
+        // Read-only by its owner's choice: left read-only.
+        let locked = dir.path().join("locked");
+        fs::create_dir_all(locked.join("wallets")).unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o500)).unwrap();
+        Store::open(&locked).unwrap();
+        assert_eq!(mode(&locked), 0o500);
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    #[test]
     fn debug_output_never_contains_the_mnemonic() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path()).unwrap();

@@ -32,12 +32,15 @@ pub async fn serve_stdio(app: Arc<App>) -> anyhow::Result<()> {
 }
 
 /// A JSON-RPC error to send in place of a reply that does not fit in a frame.
-fn oversized_reply(line: &str) -> String {
-    let id = serde_json::from_str::<serde_json::Value>(line)
-        .ok()
-        .and_then(|message| message.get("id").cloned())
-        .unwrap_or(serde_json::Value::Null);
-    serde_json::json!({
+/// `None` when the line is not a reply to a request: a notification or a
+/// request of the server's own has no waiting caller to tell.
+fn oversized_reply(line: &str) -> Option<String> {
+    let message = serde_json::from_str::<serde_json::Value>(line).ok()?;
+    if message.get("method").is_some() {
+        return None;
+    }
+    let id = message.get("id").filter(|id| !id.is_null())?.clone();
+    let error = serde_json::json!({
         "jsonrpc": "2.0",
         "id": id,
         "error": {
@@ -49,7 +52,9 @@ fn oversized_reply(line: &str) -> String {
             ),
         },
     })
-    .to_string()
+    .to_string();
+    // An absurdly long id would make the error too large as well.
+    (error.len() <= crate::channel::record::MAX_PLAINTEXT).then_some(error)
 }
 
 /// Build the HTTP router: `POST/GET/DELETE /mcp` and `GET /health`.
@@ -227,10 +232,10 @@ where
     };
     // Lines from the handler -> frames out.
     //
-    // A reply that cannot be sent (too large for one frame, or the socket
-    // failed) ends the whole session. Stopping only this direction would
-    // leave a client that sends requests and waits for ever for answers; a
-    // closed connection is the one signal every client understands.
+    // A reply too large for one frame is replaced by an error under the same
+    // id, so the client learns why and the session goes on. If the socket
+    // itself fails, the whole session ends: stopping only this direction
+    // would leave a client waiting for ever for answers.
     let outbound = {
         let writer = writer.clone();
         let closed = closed.clone();
@@ -243,7 +248,18 @@ where
                 // A reply too big for one frame cannot be sent. Tell the
                 // client so, under the same id, and keep the session.
                 let line = if line.len() > crate::channel::record::MAX_PLAINTEXT {
-                    oversized_reply(&line)
+                    match oversized_reply(&line) {
+                        Some(error) => error,
+                        // Not a reply (a notification, say): nobody is
+                        // waiting for it, so it is dropped and logged.
+                        None => {
+                            tracing::warn!(
+                                bytes = line.len(),
+                                "dropped a message too large for one frame"
+                            );
+                            continue;
+                        }
+                    }
                 } else {
                     line
                 };
@@ -266,8 +282,8 @@ where
             Err(e) => tracing::debug!("mcp session did not initialize: {e}"),
         }
     };
-    // When the inbound side ends (close, tamper, replay, or a reply that
-    // could not be sent) everything stops and the socket is dropped.
+    // When the inbound side ends (close, tamper, replay, or a send that
+    // failed) everything stops and the socket is dropped.
     let mut outbound = tokio::spawn(outbound);
     let session = tokio::spawn(session);
     inbound.await;
@@ -292,8 +308,26 @@ mod tests {
 
     const WAIT: Duration = Duration::from_secs(30);
 
-    /// A reply too large for one frame cannot be delivered. The session must
-    /// end, not stay half open with the client waiting for an answer.
+    #[test]
+    fn only_replies_are_turned_into_an_error() {
+        let big = "x".repeat(40);
+        let reply = json!({ "jsonrpc": "2.0", "id": 7, "result": big }).to_string();
+        let error: Value = serde_json::from_str(&oversized_reply(&reply).unwrap()).unwrap();
+        assert_eq!(error["id"], 7);
+        assert_eq!(error["error"]["code"], -32603);
+        // A notification, a request from the server, and junk have no caller.
+        for other in [
+            json!({ "jsonrpc": "2.0", "method": "notifications/progress", "params": big }),
+            json!({ "jsonrpc": "2.0", "id": 9, "method": "sampling/createMessage" }),
+            json!({ "jsonrpc": "2.0", "id": null, "result": big }),
+        ] {
+            assert!(oversized_reply(&other.to_string()).is_none(), "{other}");
+        }
+        assert!(oversized_reply("not json").is_none());
+    }
+
+    /// A reply too large for one frame cannot be delivered. The client gets
+    /// an error under the id of its request, and the session stays usable.
     #[tokio::test]
     async fn a_reply_over_the_frame_limit_becomes_an_error_the_client_can_read() {
         let dir = tempfile::tempdir().unwrap();
