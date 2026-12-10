@@ -10,6 +10,7 @@
 <link data-trunk rel="copy-dir" href="assets" />
 <link data-trunk rel="copy-file" href="viz.js" />
 <link data-trunk rel="copy-file" href="../../docs/architecture.html" />
+<link data-trunk rel="copy-file" href="../../docs/post-quantum.html" />
 <style>
   :root {
     --ground: #07090D; --panel: #0D1219; --well: #0A0E14; --raised: #141C27;
@@ -222,7 +223,7 @@
   #doc-body h4 { font-size: 14px; margin: 18px 0 8px; scroll-margin-top: 70px; }
   #doc-body p, #doc-body li { color: var(--soft); max-width: 78ch; }
   #doc-body table { min-width: 640px; }
-  #arch-frame { width: 100%; height: calc(100vh - 150px); min-height: 560px; border: 1px solid var(--line); border-radius: 14px; background: var(--ground); display: block; }
+  .doc-frame { width: 100%; height: calc(100vh - 150px); min-height: 560px; border: 1px solid var(--line); border-radius: 14px; background: var(--ground); display: block; }
 
   @media (max-width: 860px) {
     .rail { position: static; width: auto; flex-direction: row; flex-wrap: nowrap; align-items: center; gap: 6px; padding: 10px 12px; border-right: 0; border-bottom: 1px solid var(--line); overflow-x: auto; }
@@ -261,6 +262,7 @@
     <button data-action="nav" data-arg="crack"><svg viewBox="0 0 16 16"><path d="M8 1.500l5 2.500v4c0 3-2 5-5 6.500C5 13 3 11 3 8V4z"/><path d="M8.500 5L7 8h2l-1.500 3"/></svg><span data-i18n="nav.crack"></span></button>
     <button data-action="nav" data-arg="usecase"><svg viewBox="0 0 16 16"><path d="M8 2l1.800 3.700 4.100.6-3 2.900.7 4.100L8 11.400 4.400 13.300l.7-4.100-3-2.900 4.100-.6z"/></svg><span data-i18n="nav.usecase"></span></button>
     <span class="grp" data-i18n="grp.learn"></span>
+    <button data-action="nav" data-arg="why"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="1.300"/><ellipse cx="8" cy="8" rx="6" ry="2.600"/><ellipse cx="8" cy="8" rx="6" ry="2.600" transform="rotate(60 8 8)"/><ellipse cx="8" cy="8" rx="6" ry="2.600" transform="rotate(120 8 8)"/></svg><span data-i18n="nav.why"></span></button>
     <button data-action="nav" data-arg="arch"><svg viewBox="0 0 16 16"><rect x="2" y="2" width="4.500" height="4" rx="1"/><rect x="9.500" y="2" width="4.500" height="4" rx="1"/><rect x="5.750" y="10" width="4.500" height="4" rx="1"/><path d="M4.250 6v2h7.500V6M8 8v2"/></svg><span data-i18n="nav.arch"></span></button>
     <button data-action="nav" data-arg="docs"><svg viewBox="0 0 16 16"><path d="M4 2h6l3 3v9H4z"/><path d="M10 2v3h3M6 8h5M6 10.500h5"/></svg><span data-i18n="nav.docs"></span></button>
     <span class="grp" data-i18n="grp.tools"></span>
@@ -304,6 +306,7 @@
       <p class="lead" data-i18n="ov.lead"></p>
       <div><button class="btn primary" data-action="nav" data-arg="connect" data-i18n="ov.cta1"></button>
         <button class="btn" data-action="nav" data-arg="crack" data-i18n="ov.cta2"></button>
+        <button class="btn" data-action="nav" data-arg="why" data-i18n="ov.cta4"></button>
         <button class="btn" data-action="nav" data-arg="arch" data-i18n="ov.cta3"></button></div>
     </div>
     <div class="stats">
@@ -354,11 +357,18 @@
     <section class="card note" data-i18n="k.note"></section>
   </div>
 
+  <div id="page-why" class="page">
+    <p class="eyebrow" data-i18n="grp.learn"></p>
+    <h1 data-i18n="y.title"></h1>
+    <p class="lead" data-i18n="y.lead"></p>
+    <iframe id="why-frame" class="doc-frame" title="Why post-quantum cryptography resists a quantum computer"></iframe>
+  </div>
+
   <div id="page-arch" class="page">
     <p class="eyebrow" data-i18n="grp.learn"></p>
     <h1 data-i18n="a.title"></h1>
     <p class="lead" data-i18n="a.lead"></p>
-    <iframe id="arch-frame" title="pq-mcp architecture, logic flow and program structure"></iframe>
+    <iframe id="arch-frame" class="doc-frame" title="pq-mcp architecture, logic flow and program structure"></iframe>
   </div>
 
   <div id="page-wallets" class="page">

@@ -528,22 +528,38 @@ fn show_page(name: &str) {
     if name == "crack" {
         viz_init();
     }
-    if name == "arch" {
-        load_architecture();
-    }
+    load_frame(name);
     animate_in(&format!("#page-{name} > *"));
 }
 
-/// Point the architecture frame at the document, in the current language.
-fn load_architecture() {
+/// The documents shown in frames: (page, frame element, file).
+const FRAMES: [(&str, &str, &str); 2] = [
+    ("arch", "arch-frame", "architecture.html"),
+    ("why", "why-frame", "post-quantum.html"),
+];
+
+/// Point a page's frame at its document, in the current language and theme.
+fn load_frame(page: &str) {
+    let Some((_, frame, file)) = FRAMES.iter().find(|(p, _, _)| *p == page) else {
+        return;
+    };
     let src = format!(
-        "architecture.html?theme={}#{}",
+        "{file}?theme={}#{}",
         pref("theme"),
         i18n::LANGS[LANG.get()].0
     );
-    let frame = el("arch-frame");
+    let frame = el(frame);
     if frame.get_attribute("src").as_deref() != Some(&src) {
         let _ = frame.set_attribute("src", &src);
+    }
+}
+
+/// Reload whichever document frame is on screen (language or theme changed).
+fn reload_visible_frame() {
+    for (page, _, _) in FRAMES {
+        if el(&format!("page-{page}")).class_list().contains("active") {
+            load_frame(page);
+        }
     }
 }
 
@@ -1233,8 +1249,8 @@ async fn handle(action: String, arg: String) {
         "copy" => copy(&arg).await,
         "theme" | "layout" => {
             toggle_pref(&action);
-            if action == "theme" && el("page-arch").class_list().contains("active") {
-                load_architecture();
+            if action == "theme" {
+                reload_visible_frame();
             }
         }
         "wallet-derive" => match tool("wallet_create", json!({ "from": arg })).await {
@@ -1704,6 +1720,17 @@ async fn autotest() {
         format!("{src}, {} bytes", served.len()),
     );
 
+    handle("nav".into(), "why".into()).await;
+    let src = el("why-frame").get_attribute("src").unwrap_or_default();
+    let served = fetch_text("post-quantum.html").await.unwrap_or_default();
+    check(
+        "quantum-safety explainer is served and framed",
+        src == "post-quantum.html?theme=dark#en"
+            && served.contains("id=\"lwe-eq\"")
+            && served.contains("id=\"kem-eq\""),
+        format!("{src}, {} bytes", served.len()),
+    );
+
     handle("list".into(), "tools/list".into()).await;
     check(
         "inspector: tools/list",
@@ -1801,9 +1828,7 @@ fn main() {
         let chosen = val("lang");
         if let Some(index) = i18n::LANGS.iter().position(|(code, _)| *code == chosen) {
             set_language(index, true);
-            if el("page-arch").class_list().contains("active") {
-                load_architecture();
-            }
+            reload_visible_frame();
             spawn_local(async {
                 load_status().await;
                 let _ = refresh_wallets(None).await;
