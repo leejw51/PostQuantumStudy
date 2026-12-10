@@ -57,6 +57,7 @@ Each demo plays the attacker against the real handshake and record code. Run the
 | `replay` | Send a captured encrypted request twice | First gets a reply, second gets none and the session closes |
 | `tamper` | Flip one bit in the ciphertext, in the tag, in the length prefix | No reply, session closes |
 | `reorder` | Deliver frame 2 before frame 1 | No reply, session closes |
+| `canonical` | The ABEL-001 class: send a hello where one value has a second byte form (ML-KEM coefficient + q, X25519 key with the top bit set or as 9 + p, suite list repeated or unsorted, one trailing byte); answer a client with a re-encoded ServerHello | Server sends no ServerHello; client refuses. The unmodified hello is answered (control) |
 | `classical` | Harvest now, decrypt later | **Explained, not executed.** |
 
 A demo reports `defended: true` only if every attempt was made and refused.
@@ -130,8 +131,26 @@ secret-dependent branch was introduced.
   (loopback only, Host and Origin checked by the MCP server).
 - Browser to backend is plain HTTP. Only the backend-to-server hop can be
   post-quantum, when the `pq` transport is selected.
+- The page loads three script files from its own origin only (three.js,
+  Motion, `viz.js`); nothing is fetched from the network. Documents are
+  rendered from Markdown with all text escaped and links shown as text
+  (`md.rs`, with an injection test).
+- The language choice is the only thing kept in `localStorage`.
 - `POST /api/autotest` writes a file and exists for the headless browser test.
   It answers 404 unless `pq-web` was started with `--autotest-report`.
+
+## The chat command
+
+`pq-cli chat` sends your messages, the tool list and every tool result to a
+third-party model API (xAI, Anthropic, OpenAI or Meta) over classical TLS.
+That hop is outside the post-quantum channel and outside this threat model:
+anything a tool returns to the model can be recorded and read later.
+
+- `wallet_export_mnemonic` and `wallet_import` are never offered to the model,
+  and a call to them by name is refused.
+- Tools annotated destructive need a y/N from the user, unless `--yes`.
+- A turn stops after 12 tool rounds.
+- API keys are read from the environment and sent only to their own provider.
 
 ## Known limitations
 

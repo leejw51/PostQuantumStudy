@@ -89,3 +89,46 @@ Constant-time handling was not touched: the new checks run on public values only
   (same machine; the WASM frontend was not rebuilt there).
 - Not done: a build on another machine or OS, any browser other than Chrome,
   any external review.
+
+## Later the same day: chat, edge-case demo, web redesign
+
+Asked for: `make start/end/mcp/cli`, chat with four providers, the ABEL-001
+edge cases runnable from the web, the spec material readable in the web,
+three languages, three.js + Motion with exponential in/out, generated images.
+
+Done:
+- `pq-cli chat`: tool loop over the MCP tools. Anthropic by the Messages API,
+  the other three by Chat Completions. Decided: mnemonic tools are withheld
+  from the model, destructive tools need a yes. Reason: tool results leave the
+  machine over classical TLS.
+- Seventh demo `canonical`: nine non-canonical encodings sent at the real
+  handshake, all refused. Constant-time code untouched (public values only).
+- `pq://worklog` resource, so the web can show this file.
+- Web page rewritten: new look, i18n table (en, ko, yue) with a test that
+  every key is translated with the same placeholders, Markdown renderer for
+  the docs page, 3D playback of each demo step.
+
+Failed, and what was decided:
+- The Markdown renderer panicked on Korean text (sliced inside a multi-byte
+  character). Found by its unit test before the first build. Fixed.
+- Entry animations left content half faded when the browser throttled the
+  animation. Fixed: styles are cleared after the animation's duration, and the
+  browser test now checks that nothing is left faded.
+- Headless Chrome with `--disable-gpu` has no WebGL, so the first run tested
+  only the still-image fallback. Switched to software WebGL
+  (`--enable-unsafe-swiftshader`); the report now says which path ran.
+- Correction to the note above about `--dump-dom`: the hang was the backend
+  bug, not Chrome. `--screenshot` works and was used to look at the pages.
+
+Verification:
+- `make check`: fmt, clippy (workspace and wasm32 frontend), 84 workspace tests
+  and 7 frontend unit tests pass.
+- `make web-autotest`: 48 of 48, 3D view in `webgl` mode.
+- `make start`, page and scripts answer 200, foreign Origin 403, `make end`,
+  no process left.
+- `make cli` with piped input: Grok created a wallet, signed and verified.
+- Live chat: xAI and Muse worked. OpenAI returned 429 (no credits).
+  Anthropic: stand-in only, no key.
+- Looked at screenshots: overview (en), demos (ko, yue), docs (en), 520 px wide (ko).
+- Not done: review of the Korean and Cantonese text by a native speaker; any
+  browser other than Chrome; a real GPU check of the 3D view in this run.

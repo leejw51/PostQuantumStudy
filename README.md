@@ -26,8 +26,12 @@ make demo           # one full run over stdio
 make crack          # attack demos
 make selftest       # 47-point MCP conformance checklist
 make serve          # HTTP on 127.0.0.1:8787/mcp, PQ channel on 127.0.0.1:8788
-make web            # test console at http://127.0.0.1:8080 (needs trunk)
+make start          # web test console in the background: http://127.0.0.1:8080 (needs trunk)
+make end            # stop it
+make mcp            # the MCP server (same as make serve)
+make cli            # chat with a model that calls the MCP tools (see "Chat")
 make web-autotest   # drive the real page in headless Chrome
+make assets         # regenerate the page's images (needs XAI_API_KEY)
 ```
 
 Client against a running server over the post-quantum channel:
@@ -125,6 +129,62 @@ Client                                             Server
 - **Maintained crates only** (`ml-kem`, `ml-dsa`, dalek, RustCrypto), no
   hand-written lattice code, `#![forbid(unsafe_code)]` everywhere.
 
+## Chat
+
+`make cli` (or `pq-cli chat`) lets a model call the MCP tools. It uses the
+first key it finds in the environment:
+
+| Variable | Provider | Default model |
+|---|---|---|
+| `XAI_API_KEY` | xAI (Grok) | `grok-4.7` |
+| `ANTHROPIC_API_KEY` | Anthropic (Claude) | `claude-opus-5-5` |
+| `OPENAI_API_KEY` | OpenAI | `gpt-5.5` |
+| `MUSE_API_KEY` | Meta Model API (Muse) | `muse-spark-1.3` |
+
+```sh
+make cli                                         # interactive
+make cli ARGS="-p muse 'create a wallet and sign hello'"   # one message
+```
+
+Pick with `-p NAME` and `-m MODEL`, or `/provider` and `/model` inside the chat.
+
+What leaves the machine: your messages and every tool result go to the chosen
+provider over ordinary (classical) TLS. That hop is not post-quantum. So:
+`wallet_export_mnemonic` and `wallet_import` are never offered to the model,
+and tools marked destructive (`wallet_delete`) ask for a y/N first (`--yes`
+skips the question).
+
+Tested live with xAI and Muse. OpenAI answered 429 (account has no credits).
+Anthropic was tested only against a scripted stand-in (`cli/tests/chat.rs`),
+because no key was available.
+
+## Web console
+
+`make start`, then http://127.0.0.1:8080. Pages: wallets, sign and verify,
+hybrid envelope, break the assumptions, spec and docs, best use case, MCP
+inspector, self-test.
+
+- **Break the assumptions** runs each attack demo, live against the running PQ
+  listener or through the `crack_run` tool, and plays it back step by step in
+  a 3D view (client, server, attacker, the two-strand hybrid channel).
+- **Spec & docs** shows, from the server's own resources: the threat model and
+  the ten-assumption table, the handshake and record layer spec with the test
+  list, the commit plan and one-day order, and the worklog.
+- **Languages:** English, Korean, Cantonese. Order of choice: `?lang=` in the
+  URL, the saved choice (`localStorage`, key `pq-web.lang`), the browser's
+  languages, then English. `zh-HK`, `zh-MO` and `yue` map to Cantonese.
+  Text the server produces (demo steps, tool output, the documents) stays
+  English. The Korean and Cantonese text was not reviewed by a native speaker.
+- **Logic is Rust/WASM.** The visual layer is JavaScript: `viz.js` with
+  vendored three.js 0.187 and Motion 15 (`web/frontend/vendor`, licenses
+  included, no network requests). Motion uses one curve everywhere:
+  exponential in/out. With reduced-motion set, or without WebGL, the page
+  shows a still image and no movement.
+- **Images** in `web/frontend/assets` were generated with xAI
+  (`grok-imagine-image`); each has its prompt next to it. `make assets`
+  regenerates them.
+- Deep links: `?page=crack`, `?run=replay`, `?doc=spec:6`, `?still=1` (no motion).
+
 ## MCP coverage
 
 Built on the official Rust SDK (`rmcp`). Transports: stdio, Streamable HTTP
@@ -136,7 +196,7 @@ server has no use for), and OAuth; HTTP has an optional static bearer token.
 
 ## Crack the assumptions
 
-`pq-cli crack`, the `crack_run` tool, or the "Crack assumptions" page of the web
+`pq-cli crack`, the `crack_run` tool, or the "Break the assumptions" page of the web
 console. Each demo plays the attacker against the real code:
 
 | Demo | Assumption | Result |
@@ -146,6 +206,7 @@ console. Each demo plays the attacker against the real code:
 | replay | A7 | resent frame closes the session |
 | tamper | A4 | one flipped bit closes the session |
 | reorder | A7 | swapped frames close the session |
+| canonical | A8, A10 | second encodings of one value (ML-KEM coefficient + q, X25519 high bit or 9 + p, repeated or unsorted suites, trailing byte) are refused |
 | classical | A1 | explained only: no quantum computer was used |
 
 `attacks.rs` has a test that the demos report NOT DEFENDED against a server
