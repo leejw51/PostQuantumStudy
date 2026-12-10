@@ -88,10 +88,10 @@
   /* the pill that slides between items (moved by viz.js on a spring) */
   .ind { position: absolute; left: 0; top: 0; width: 100%; height: 34px; border-radius: 8px; will-change: transform, width, height; background: linear-gradient(90deg, #5EEAD41F, #5EEAD408); border: 1px solid #5EEAD433; box-shadow: inset 2px 0 0 var(--mint); opacity: 0; pointer-events: none; }
   .rail-foot { margin-top: auto; padding: 14px 10px 0; color: var(--grp); font-size: 11.5px; line-height: 1.5; }
-  /* A menu that scrolls sideways fades at the edge that has more (viz.js sets data-fade). */
-  .navs[data-fade="r"] { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 40px), transparent); }
-  .navs[data-fade="l"] { -webkit-mask-image: linear-gradient(90deg, transparent, #000 40px); mask-image: linear-gradient(90deg, transparent, #000 40px); }
-  .navs[data-fade="l r"] { -webkit-mask-image: linear-gradient(90deg, transparent, #000 40px, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(90deg, transparent, #000 40px, #000 calc(100% - 40px), transparent); }
+  /* A menu or a table that scrolls sideways fades at the edge that has more (viz.js sets data-fade). */
+  :is(.navs, .table-scroll)[data-fade="r"] { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 40px), transparent); }
+  :is(.navs, .table-scroll)[data-fade="l"] { -webkit-mask-image: linear-gradient(90deg, transparent, #000 40px); mask-image: linear-gradient(90deg, transparent, #000 40px); }
+  :is(.navs, .table-scroll)[data-fade="l r"] { -webkit-mask-image: linear-gradient(90deg, transparent, #000 40px, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(90deg, transparent, #000 40px, #000 calc(100% - 40px), transparent); }
 
   .shell { position: relative; z-index: 1; margin-left: var(--rail); min-width: 0; }
   header.top { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: nowrap; gap: 10px; align-items: center; padding: 10px 28px; border-bottom: 1px solid var(--line); background: var(--glass-top); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
@@ -131,12 +131,9 @@
     html[data-layout="horizontal"] header.top { position: static; background: none; border-bottom: 0; backdrop-filter: none; -webkit-backdrop-filter: none; max-width: 1060px; margin: 0 auto; padding: 14px 28px 0; }
     html[data-layout="horizontal"] main { padding-top: 18px; }
   }
-  /* Twelve labelled items need about 1900px. Below that only the current page
-     shows its label; the others are icons with the label as a tooltip. */
-  @media (min-width: 861px) and (max-width: 1899px) {
-    html[data-layout="horizontal"] .rail button:not(.active) { padding: 6px 10px; }
-    html[data-layout="horizontal"] .rail button:not(.active) span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  }
+  /* Every item keeps its label (a tooltip never shows on a touch screen).
+     Twelve of them need about 1900px: below that the dock scrolls sideways,
+     fades at the edge that has more, and viz.js keeps the current page in view. */
   main { max-width: 1060px; padding: 30px 28px 80px; margin: 0 auto; }
 
   .eyebrow { font: 600 11.5px var(--sans); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); margin: 0 0 8px; }
@@ -198,6 +195,9 @@
 
   .table-scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; margin: 12px 0; background: var(--well); }
   table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  /* backend and transports: an address or a path stays on one line, and the table scrolls */
+  #status table { min-width: 520px; }
+  #status td, #status td .mono { white-space: nowrap; overflow-wrap: normal; }
   th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
   tr:last-child > td { border-bottom: 0; }
   table tr:hover > td { background: var(--row-hover); }
@@ -236,9 +236,9 @@
   @media (max-width: 640px) {
     .wallets tr { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "label idx" "addr addr" "date date" "actions actions"; }
     .wallets .w-date { text-align: left; }
-    .wallets .w-actions { display: flex; flex-wrap: wrap; gap: 6px; text-align: left; padding-top: 2px; }
-    .w-actions .btn.small { margin: 0; }
-    .w-actions .btn.danger { margin-left: auto; }
+    /* four even buttons; a long label ("Confirm delete") takes two lines */
+    .wallets .w-actions { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; padding-top: 2px; }
+    .w-actions .btn.small, .w-actions .btn.danger { margin: 0; padding: 2px 4px; min-width: 0; white-space: normal; text-align: center; line-height: 1.2; }
   }
   /* the exported mnemonic: hidden until asked for */
   .secret { margin-top: 16px; padding: 2px 14px 12px; border: 1px solid var(--warn-line); border-radius: 10px; background: var(--warn-bg); scroll-margin: 80px 0 20px; }
@@ -384,7 +384,12 @@
     .or-block { padding: 12px 14px; }
     #doc-body { padding: 4px 16px 18px; }
   }
-  @media (max-width: 700px) { .chip:not(.lang) { flex-basis: 40%; } }
+  /* A phone: the two selects fill the first row; the badge, the switches and
+     the language share the second, and the badge is the one that gives way. */
+  @media (max-width: 700px) {
+    .chip:not(.lang) { flex-basis: calc(50% - 4px); min-width: 0; }
+    #protection { flex: 1000 1 0; max-width: max-content; white-space: nowrap; }
+  }
   @media (max-width: 600px) { .demo-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
   /* fingers need bigger targets than a mouse pointer */
@@ -392,7 +397,8 @@
     .btn, .icon-btn, .chip, .rail button, input, select, .demo, .link, ul.steps button.step { min-height: 44px; }
     .icon-btn { width: 44px; height: 44px; }
     .chip select { min-height: 42px; }
-    .btn.small { min-height: 40px; padding: 0 14px; margin: 4px 8px 4px 0; font-size: 13px; }
+    .btn.small, .hero-cta .btn { min-height: 44px; }
+    .btn.small { padding: 0 14px; margin: 4px 8px 4px 0; font-size: 13px; }
     .w-actions .btn.small { margin: 0 0 0 10px; }
     .w-actions .btn.danger { margin-left: 22px; }
     .secret .btn.small { margin: 10px 10px 0 0; }
@@ -401,7 +407,7 @@
     /* a blurred backdrop over a moving canvas is costly on a tablet */
     .rail, header.top { backdrop-filter: none; -webkit-backdrop-filter: none; background: var(--glass-solid); }
   }
-  @media (pointer: coarse) and (max-width: 640px) { .w-actions .btn.small { margin: 0; } .w-actions .btn.danger { margin-left: auto; } }
+  @media (pointer: coarse) and (max-width: 640px) { .w-actions .btn.small, .w-actions .btn.danger { margin: 0; padding: 2px 4px; } }
   @media (pointer: coarse) and (min-width: 861px) { html[data-layout="horizontal"] header.top { background: none; } }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
   html.still * { transition: none !important; animation: none !important; }
@@ -652,9 +658,9 @@
       <button class="demo" data-action="crack" data-arg="replay"><span class="tagline2">A7</span><b data-i18n="d.replay"></b></button>
       <button class="demo" data-action="crack" data-arg="tamper"><span class="tagline2">A4</span><b data-i18n="d.tamper"></b></button>
       <button class="demo" data-action="crack" data-arg="reorder"><span class="tagline2">A7</span><b data-i18n="d.reorder"></b></button>
-      <button class="demo" data-action="crack" data-arg="canonical"><span class="tagline2">ABEL-001</span><b data-i18n="d.canonical"></b></button>
+      <button class="demo" data-action="crack" data-arg="canonical"><span class="tagline2">A8 · A10 · ABEL-001</span><b data-i18n="d.canonical"></b></button>
       <button class="demo" data-action="crack" data-arg="oversize"><span class="tagline2">ABEL-004</span><b data-i18n="d.oversize"></b></button>
-      <button class="demo" data-action="crack" data-arg="classical"><span class="tagline2">A1</span><b data-i18n="d.classical"></b></button>
+      <button class="demo" data-action="crack" data-arg="classical"><span class="tagline2">A1 · A10</span><b data-i18n="d.classical"></b></button>
     </div>
     <section class="card" style="margin-top: 14px"><h2 data-i18n="c.asa.title"></h2>
       <p class="dim" data-i18n="c.asa.lead"></p>

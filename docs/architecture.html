@@ -56,12 +56,14 @@
     background:
       linear-gradient(90deg, var(--well) 40%, transparent) left / 44px 100% no-repeat local,
       linear-gradient(270deg, var(--well) 40%, transparent) right / 44px 100% no-repeat local,
-      linear-gradient(90deg, color-mix(in srgb, var(--mint) 38%, transparent), transparent) left / 16px 100% no-repeat scroll,
-      linear-gradient(270deg, color-mix(in srgb, var(--mint) 38%, transparent), transparent) right / 16px 100% no-repeat scroll,
+      linear-gradient(90deg, color-mix(in srgb, var(--muted) 30%, transparent), transparent) left / 14px 100% no-repeat scroll,
+      linear-gradient(270deg, color-mix(in srgb, var(--muted) 30%, transparent), transparent) right / 14px 100% no-repeat scroll,
       var(--well); }
-  .scroll svg { display: block; min-width: 760px; width: 100%; height: auto; }
+  /* From 600px up the drawing scales to its frame. Narrower than that the
+     letters would be too small to read, so it keeps a width and scrolls. */
+  .scroll svg { display: block; width: 100%; height: auto; }
   .swipe { display: none; margin: 6px 2px 0; font-size: 12.5px; color: var(--muted); }
-  @media (max-width: 800px) { .swipe { display: block; } }
+  @media (max-width: 599px) { .scroll svg { min-width: 760px; } .swipe { display: block; } }
   svg text { font-family: var(--sans); fill: var(--text); }
   svg .sub { fill: var(--muted); font-size: 11px; }
   svg .edge { stroke: var(--line2); stroke-width: 1.5; fill: none; transition: stroke .5s var(--ease), stroke-width .5s var(--ease), opacity .5s var(--ease); }
@@ -296,7 +298,7 @@ const NODES = {
   cli: { x: 530, y: 40, w: 190, h: 58, t: ["pq-cli", "pq-cli", "pq-cli"], s: ["test client, chat", "테스트 클라이언트, 채팅", "測試客戶端、聊天"],
     what: ["Calls tools over any transport, runs the attack demos and a 47-point MCP self-test, and has a chat mode where a model calls the tools.", "모든 전송 방식으로 도구를 호출하고, 공격 데모와 47개 항목 MCP 자가 점검을 실행하며, 모델이 도구를 호출하는 채팅 모드가 있습니다.", "可以用任何傳輸方式呼叫工具，行攻擊示範同 47 項 MCP 自我測試，仲有畀模型呼叫工具嘅聊天模式。"],
     where: ["`cli/` (client.rs, chat.rs, selftest.rs)", "`cli/` (client.rs, chat.rs, selftest.rs)", "`cli/`（client.rs、chat.rs、selftest.rs）"],
-    sec: ["In chat mode the mnemonic tools are never offered to the model, and deleting a wallet asks first.", "채팅 모드에서는 니모닉 도구를 모델에 주지 않고, 지갑 삭제는 먼저 확인을 받습니다.", "聊天模式唔會將助記詞工具交畀模型，刪錢包之前會先問。"] },
+    sec: ["In chat mode the mnemonic tools are never offered to the model, and every tool outside a short safe list (`pq_info`, `chain_note`, `wallet_list`, `wallet_get`, the verify tools, `crack_run`) asks first: signing, opening an envelope and deleting a wallet all wait for your yes.", "채팅 모드에서는 니모닉 도구를 모델에 주지 않습니다. 짧은 안전 목록(`pq_info`, `chain_note`, `wallet_list`, `wallet_get`, 검증 도구, `crack_run`)에 없는 도구는 모두 실행 전에 먼저 확인을 받습니다. 서명, 봉투 열기, 지갑 삭제가 모두 그렇습니다.", "聊天模式唔會將助記詞工具交畀模型。唔喺短短嘅安全清單（`pq_info`、`chain_note`、`wallet_list`、`wallet_get`、驗證工具、`crack_run`）入面嘅工具，用之前全部都會先問：簽署、開信封、刪錢包都要你應承先得。"] },
   browser: { x: 280, y: 40, w: 190, h: 58, t: ["Browser", "브라우저", "瀏覽器"], s: ["Rust/WASM + three.js", "Rust/WASM + three.js", "Rust/WASM + three.js"],
     what: ["The test console: wallets, sign and verify, envelopes, attack demos with 3D playback, the docs, an MCP inspector.", "테스트 콘솔입니다. 지갑, 서명과 검증, 봉투, 3D로 재생되는 공격 데모, 문서, MCP 인스펙터가 있습니다.", "測試控制台：錢包、簽署同驗證、信封、有 3D 重播嘅攻擊示範、文件、MCP 檢視器。"],
     where: ["`web/frontend/` (src/main.rs, i18n.rs, md.rs, viz.js)", "`web/frontend/` (src/main.rs, i18n.rs, md.rs, viz.js)", "`web/frontend/`（src/main.rs、i18n.rs、md.rs、viz.js）"],
@@ -629,6 +631,13 @@ function drawSeq() {
   svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
   svg.setAttribute("aria-label", tr(f.t));
   svg.replaceChildren();
+  // On a phone the drawing scrolls sideways: start in the middle, where the
+  // message labels are, not on an empty first lane.
+  const box = svg.parentElement;
+  if (!box.dataset.placed && box.scrollWidth > box.clientWidth + 1) {
+    box.scrollLeft = (box.scrollWidth - box.clientWidth) / 2;
+    box.dataset.placed = "1";
+  }
   const defs = el("defs");
   for (const [id, color] of [["sh", "var(--line2)"], ["shd", "var(--muted)"], ["shn", "var(--mint)"], ["shb", "var(--amber)"]]) {
     const m = el("marker", { id, viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 8, markerHeight: 8, orient: "auto" });

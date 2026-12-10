@@ -421,14 +421,25 @@ function moveIndicator(animate = true) {
 /** The menu when it scrolls sideways (on a phone, or along the top): which
  *  edges have more to show. The stylesheet fades those edges. */
 function navFade() {
-  const navs = document.querySelector(".navs");
-  if (!navs) return;
-  const max = navs.scrollWidth - navs.clientWidth;
+  edgeFade(document.querySelector(".navs"));
+}
+
+/** Mark the edges of a sideways scroller that have more to show. */
+function edgeFade(box) {
+  if (!box) return;
+  const max = box.scrollWidth - box.clientWidth;
   const edges = [];
-  if (max > 1 && navs.scrollLeft > 2) edges.push("l");
-  if (max > 1 && navs.scrollLeft < max - 2) edges.push("r");
-  if (edges.length) navs.dataset.fade = edges.join(" ");
-  else delete navs.dataset.fade;
+  if (max > 1 && box.scrollLeft > 2) edges.push("l");
+  if (max > 1 && box.scrollLeft < max - 2) edges.push("r");
+  const fade = edges.join(" ");
+  if (fade) { if (box.dataset.fade !== fade) box.dataset.fade = fade; }
+  else if ("fade" in box.dataset) delete box.dataset.fade;
+}
+
+/** The same cue for every table that scrolls sideways. The Rust side writes
+ *  tables in at any time, so they are looked up again on each change. */
+function tableFades() {
+  document.querySelectorAll(".table-scroll").forEach(edgeFade);
 }
 
 /** Bring the active menu item into view. Only the menu itself is scrolled,
@@ -624,7 +635,23 @@ function chrome() {
   window.addEventListener("resize", () => {
     moveIndicator(false);
     revealActive(false);
+    tableFades();
   });
+  // Tables: scroll does not bubble, so it is caught on the way down.
+  document.addEventListener("scroll", (e) => {
+    const box = e.target;
+    if (box instanceof Element && box.classList.contains("table-scroll")) edgeFade(box);
+  }, { capture: true, passive: true });
+  const main = document.querySelector("main");
+  if (main) {
+    let due = false;
+    new MutationObserver(() => {
+      if (due) return;
+      due = true;
+      requestAnimationFrame(() => { due = false; tableFades(); });
+    }).observe(main, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+  }
+  tableFades();
   pressFeedback();
   // Theme and layout are attributes on <html>, set by the Rust side.
   new MutationObserver((changes) => {
