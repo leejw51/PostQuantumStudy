@@ -21,8 +21,10 @@ pub struct Options {
     pub scope: String,
     /// Only show what would be done.
     pub print: bool,
-    /// Data directory given on the command line, if any.
-    pub explicit_data_dir: Option<PathBuf>,
+    /// Data directory to write into the registered command line; `None`
+    /// when the server finds the same folder on its own. See
+    /// [`registered_data_dir`].
+    pub registered_data_dir: Option<PathBuf>,
     /// Data directory in effect.
     pub data_dir: PathBuf,
 }
@@ -39,10 +41,25 @@ pub fn installed_path(data_dir: &Path) -> PathBuf {
     data_dir.join("bin").join("pqmcp")
 }
 
+/// The directory the registered command line must name, if any.
+///
+/// Claude Code starts the server later, from another place and without the
+/// environment of this shell. A folder that came from `--data-dir` or from
+/// `$PQSTUDY_HOME` is therefore written into the registration; only the
+/// default (`~/.postquantumstudy`, which the server finds from `$HOME`) is
+/// left out. `in_effect` and `default` are absolute paths.
+pub fn registered_data_dir(
+    given_on_command_line: bool,
+    in_effect: &Path,
+    default: Option<&Path>,
+) -> Option<PathBuf> {
+    (given_on_command_line || default != Some(in_effect)).then(|| in_effect.to_path_buf())
+}
+
 /// Arguments Claude Code starts the server with.
-pub fn server_args(explicit_data_dir: Option<&Path>) -> Vec<String> {
+pub fn server_args(registered_data_dir: Option<&Path>) -> Vec<String> {
     let mut args = Vec::new();
-    if let Some(dir) = explicit_data_dir {
+    if let Some(dir) = registered_data_dir {
         args.push("--data-dir".into());
         args.push(dir.display().to_string());
     }
@@ -68,22 +85,31 @@ pub fn manual_json(name: &str, program: &Path, server_args: &[String]) -> String
     serde_json::to_string_pretty(&entry).unwrap_or_default()
 }
 
-/// Copy the running program to `dest` (through a temporary file, so a copy
-/// that Claude Code is running right now is replaced, not overwritten).
+/// Copy the running program to `dest`.
 fn copy_self(dest: &Path) -> anyhow::Result<()> {
     let current = std::env::current_exe()?;
     if fs::canonicalize(&current).ok() == fs::canonicalize(dest).ok() {
         return Ok(());
     }
+    copy_program(&current, dest)
+}
+
+/// Copy `source` to `dest` through a temporary file, so a copy that Claude
+/// Code is running right now is replaced, not overwritten. Whatever fails,
+/// the temporary file does not stay behind.
+fn copy_program(source: &Path, dest: &Path) -> anyhow::Result<()> {
     let dir = dest
         .parent()
         .ok_or_else(|| anyhow::anyhow!("no parent directory for {}", dest.display()))?;
     fs::create_dir_all(dir)?;
     let tmp = dir.join(format!(".pqmcp.{}.tmp", std::process::id()));
-    fs::copy(&current, &tmp)?;
-    fs::rename(&tmp, dest).inspect_err(|_| {
+    let copied = fs::copy(source, &tmp).and_then(|_| fs::rename(&tmp, dest));
+    if let Err(e) = copied {
+        // A copy that stopped half way (disk full, source unreadable) may
+        // have created the file already.
         let _ = fs::remove_file(&tmp);
-    })?;
+        anyhow::bail!("copy {} to {}: {e}", source.display(), dest.display());
+    }
     Ok(())
 }
 
@@ -107,7 +133,7 @@ pub fn install(opts: &Options) -> anyhow::Result<()> {
         anyhow::bail!("scope must be local, user or project");
     }
     let dest = installed_path(&opts.data_dir);
-    let server_args = server_args(opts.explicit_data_dir.as_deref());
+    let server_args = server_args(opts.registered_data_dir.as_deref());
     let claude = claude_program();
     let add = add_args(&opts.name, &opts.scope, &dest, &server_args);
 
@@ -124,10 +150,43 @@ pub fn install(opts: &Options) -> anyhow::Result<()> {
     copy_self(&dest)?;
     println!("1. Installed  {}", dest.display());
 
-    // Replace an earlier registration of the same name in the same scope.
-    let _ = Command::new(&claude)
+    // `claude mcp add` refuses a name that is taken, so an earlier
+    // registration of this name in this scope is dropped first. Whether that
+    // removed something is remembered: if the add then fails, the user has
+    // lost a registration and must be told.
+    let removed = match Command::new(&claude)
         .args(["mcp", "remove", "--scope", &opts.scope, &opts.name])
-        .output();
+        .output()
+    {
+        Ok(out) => out.status.success(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            println!(
+                "2. Claude Code (`{claude}`) was not found, so nothing was registered.\n   \
+                 After installing it, run:\n     {}\n   or add this to .mcp.json:\n{}",
+                shell_line(&claude, &add),
+                manual_json(&opts.name, &dest, &server_args)
+            );
+            println!("3. Data       {}\n", opts.data_dir.display());
+            print!("{}", guide(&opts.name));
+            return Ok(());
+        }
+        // Found but not runnable (no permission, not a program, ...): the
+        // user asked for a registration and did not get one.
+        Err(e) => anyhow::bail!(
+            "could not run Claude Code (`{claude}`): {e}\n\
+             The program is installed. Register it by hand:\n  {}",
+            shell_line(&claude, &add)
+        ),
+    };
+    let lost = if removed {
+        format!(
+            "\nThe earlier registration of \"{}\" (scope: {}) was removed and no new one was added: \
+             Claude Code has no \"{}\" server now.",
+            opts.name, opts.scope, opts.name
+        )
+    } else {
+        String::new()
+    };
     match Command::new(&claude).args(&add).output() {
         Ok(out) if out.status.success() => {
             println!(
@@ -137,21 +196,18 @@ pub fn install(opts: &Options) -> anyhow::Result<()> {
         }
         Ok(out) => {
             anyhow::bail!(
-                "`{}` failed: {}{}\nThe program is installed. Register it by hand:\n  {}",
+                "`{}` failed: {}{}{lost}\nThe program is installed. Register it by hand:\n  {}",
                 shell_line(&claude, &add[..2]),
                 String::from_utf8_lossy(&out.stderr).trim(),
                 String::from_utf8_lossy(&out.stdout).trim(),
                 shell_line(&claude, &add)
             );
         }
-        Err(_) => {
-            println!(
-                "2. Claude Code (`{claude}`) was not found, so nothing was registered.\n   \
-                 After installing it, run:\n     {}\n   or add this to .mcp.json:\n{}",
-                shell_line(&claude, &add),
-                manual_json(&opts.name, &dest, &server_args)
-            );
-        }
+        Err(e) => anyhow::bail!(
+            "could not run Claude Code (`{claude}`): {e}{lost}\n\
+             The program is installed. Register it by hand:\n  {}",
+            shell_line(&claude, &add)
+        ),
     }
     println!("3. Data       {}\n", opts.data_dir.display());
     print!("{}", guide(&opts.name));
@@ -160,27 +216,49 @@ pub fn install(opts: &Options) -> anyhow::Result<()> {
 
 pub fn uninstall(opts: &Options) -> anyhow::Result<()> {
     let claude = claude_program();
-    match Command::new(&claude)
+    // The installed copy is deleted whatever Claude Code says; a failure to
+    // even run Claude Code is reported at the end, as an error.
+    let failed = match Command::new(&claude)
         .args(["mcp", "remove", "--scope", &opts.scope, &opts.name])
         .output()
     {
-        Ok(out) if out.status.success() => println!(
-            "Removed \"{}\" from Claude Code (scope: {})",
-            opts.name, opts.scope
-        ),
-        Ok(out) => println!(
-            "Claude Code did not remove \"{}\": {}",
-            opts.name,
-            String::from_utf8_lossy(&out.stderr).trim()
-        ),
-        Err(_) => println!("Claude Code (`{claude}`) was not found; nothing to unregister."),
-    }
+        Ok(out) if out.status.success() => {
+            println!(
+                "Removed \"{}\" from Claude Code (scope: {})",
+                opts.name, opts.scope
+            );
+            None
+        }
+        Ok(out) => {
+            println!(
+                "Claude Code did not remove \"{}\": {}",
+                opts.name,
+                String::from_utf8_lossy(&out.stderr).trim()
+            );
+            None
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            println!("Claude Code (`{claude}`) was not found; nothing to unregister.");
+            None
+        }
+        Err(e) => Some(e),
+    };
     let dest = installed_path(&opts.data_dir);
     if dest.exists() {
         fs::remove_file(&dest)?;
         println!("Deleted {}", dest.display());
     }
     println!("Wallets and keys in {} were kept.", opts.data_dir.display());
+    if let Some(e) = failed {
+        anyhow::bail!(
+            "could not run Claude Code (`{claude}`): {e}\n\"{}\" may still be registered. Remove it by hand:\n  {}",
+            opts.name,
+            shell_line(
+                &claude,
+                &["mcp", "remove", "--scope", &opts.scope, &opts.name].map(String::from)
+            )
+        );
+    }
     Ok(())
 }
 
@@ -265,6 +343,68 @@ mod tests {
         let json: serde_json::Value =
             serde_json::from_str(&manual_json("pqmcp", program, &with_dir)).unwrap();
         assert_eq!(json["mcpServers"]["pqmcp"]["args"][2], "stdio");
+    }
+
+    #[test]
+    fn data_dir_is_registered_unless_it_is_the_default() {
+        let default = Path::new("/home/u/.postquantumstudy");
+        let other = Path::new("/srv/pq");
+        // The default folder, found from $HOME: nothing to write down.
+        assert_eq!(registered_data_dir(false, default, Some(default)), None);
+        // From $PQSTUDY_HOME: Claude Code will not have that variable.
+        assert_eq!(
+            registered_data_dir(false, other, Some(default)).as_deref(),
+            Some(other)
+        );
+        // From --data-dir, even when it names the default folder.
+        assert_eq!(
+            registered_data_dir(true, default, Some(default)).as_deref(),
+            Some(default)
+        );
+        assert_eq!(
+            registered_data_dir(true, other, Some(default)).as_deref(),
+            Some(other)
+        );
+        // No $HOME: there is no default to rely on.
+        assert_eq!(
+            registered_data_dir(false, other, None).as_deref(),
+            Some(other)
+        );
+    }
+
+    /// A copy that fails leaves no `.pqmcp.<pid>.tmp` in the bin folder.
+    #[test]
+    fn failed_copy_leaves_no_temporary_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bin = tmp.path().join("bin");
+        let leftovers = || -> Vec<String> {
+            fs::read_dir(&bin)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .filter(|n| n.ends_with(".tmp"))
+                .collect()
+        };
+        let source = tmp.path().join("program");
+        fs::write(&source, b"#!/bin/sh\n").unwrap();
+
+        // The copy works, the rename cannot: the target is a folder with
+        // something in it.
+        let dest = bin.join("pqmcp");
+        fs::create_dir_all(dest.join("in-the-way")).unwrap();
+        assert!(copy_program(&source, &dest).is_err());
+        assert!(leftovers().is_empty(), "{:?}", leftovers());
+
+        // The copy itself fails: there is no source.
+        fs::remove_dir_all(&dest).unwrap();
+        assert!(copy_program(&tmp.path().join("missing"), &dest).is_err());
+        assert!(leftovers().is_empty(), "{:?}", leftovers());
+        assert!(!dest.exists());
+
+        // And a good copy replaces an existing file.
+        fs::write(&dest, b"old").unwrap();
+        copy_program(&source, &dest).unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), b"#!/bin/sh\n");
+        assert!(leftovers().is_empty());
     }
 
     /// The guide must not name a tool the server does not have.
