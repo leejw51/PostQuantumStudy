@@ -89,7 +89,7 @@ struct HttpArgs {
     #[arg(long = "http-addr", default_value = "127.0.0.1:8787")]
     http_addr: String,
     /// Require `Authorization: Bearer <token>` on /mcp
-    #[arg(long, env = "PQ_MCP_TOKEN")]
+    #[arg(long, env = "PQ_MCP_TOKEN", hide_env_values = true)]
     token: Option<String>,
 }
 

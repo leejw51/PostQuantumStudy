@@ -206,7 +206,13 @@ impl Chat {
             .ok()
             .filter(|u| !u.trim().is_empty())
             .unwrap_or_else(|| provider.default_base_url().to_string());
-        let builder = reqwest::Client::builder().timeout(Duration::from_secs(300));
+        // No redirects. reqwest drops `Authorization` when a redirect leaves
+        // the host, but not `x-api-key` (Anthropic), and it would re-send the
+        // whole conversation either way. The key goes to the configured
+        // address and nowhere else.
+        let builder = reqwest::Client::builder()
+            .timeout(Duration::from_secs(300))
+            .redirect(reqwest::redirect::Policy::none());
         // An API on this machine (a test double, a local gateway) is reached
         // directly; the environment's proxy is for the real providers.
         let builder = if crate::client::is_local_url(&base_url) {
@@ -370,6 +376,20 @@ impl Chat {
             .await
             .map_err(|e| format!("{} API unreachable: {e}", self.provider.name()))?;
         let status = response.status();
+        if status.is_redirection() {
+            let to = response
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("an unnamed address")
+                .to_string();
+            return Err(format!(
+                "{} API answered {} with a redirect to {to}; not followed, so the API key and the conversation were not sent there. Set {} to the address you mean",
+                self.provider.name(),
+                status.as_u16(),
+                self.provider.base_url_env()
+            ));
+        }
         let text = response.text().await.map_err(|e| e.to_string())?;
         if !status.is_success() {
             let detail = serde_json::from_str::<Value>(&text)

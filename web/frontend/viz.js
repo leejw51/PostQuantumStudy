@@ -382,18 +382,21 @@ async function copy(text) {
       return true;
     }
   } catch (_) { /* fall through to the older way */ }
+  // The text may be an exported mnemonic: the helper element goes away
+  // whatever happens, so the secret is never left in the page.
+  const area = document.createElement("textarea");
   try {
-    const area = document.createElement("textarea");
     area.value = text;
     area.setAttribute("readonly", "");
     area.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0";
     document.body.append(area);
     area.select();
-    const ok = document.execCommand("copy");
-    area.remove();
-    return ok;
+    return document.execCommand("copy");
   } catch (_) {
     return false;
+  } finally {
+    area.value = "";
+    area.remove();
   }
 }
 

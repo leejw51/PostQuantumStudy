@@ -41,7 +41,7 @@ struct Cli {
     #[arg(long, default_value = "http://127.0.0.1:8787/mcp", global = true)]
     url: String,
     /// Bearer token for --transport http
-    #[arg(long, env = "PQ_MCP_TOKEN", global = true)]
+    #[arg(long, env = "PQ_MCP_TOKEN", hide_env_values = true, global = true)]
     token: Option<String>,
     /// Address for --transport pq
     #[arg(long, default_value = "127.0.0.1:8788", global = true)]
@@ -429,9 +429,22 @@ async fn crack_live(cli: &Cli, demo: &str) -> Result<bool> {
             cli.addr
         );
     };
+    // A server with an --allow-client list drops anonymous sessions after
+    // the handshake; with --auth the attacker signs as this client.
+    let identity = if cli.auth {
+        let store = Store::open(&dir).map_err(anyhow::Error::msg)?;
+        Some(std::sync::Arc::new(
+            store
+                .load_or_create_identity("client")
+                .map_err(anyhow::Error::msg)?,
+        ))
+    } else {
+        None
+    };
     let target = attacks::Target::Tcp {
         addr: cli.addr.clone(),
         fingerprint,
+        identity,
     };
     let reports = if demo == "all" {
         attacks::run_all(&target).await
@@ -700,7 +713,9 @@ async fn chat(
     let (tools, _) = client.list_all("tools/list", "tools").await?;
     let mut chat = Chat::new(pick_provider(provider)?, model, &tools).map_err(|e| anyhow!(e))?;
     let one_shot = !message.is_empty();
-    let interactive = !one_shot && std::io::stdin().is_terminal();
+    // Asking needs a terminal, not the interactive loop: a one-shot message
+    // typed at a shell can be asked about too. A pipe or no stdin means no.
+    let interactive = std::io::stdin().is_terminal();
 
     let mut approve = |name: &str, arguments: &Value| -> bool {
         if yes {

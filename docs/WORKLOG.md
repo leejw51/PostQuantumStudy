@@ -349,3 +349,51 @@ Left open, known:
   Safari is the same engine). A physical iPad was not used.
 - On a phone the sequence diagram starts scrolled to its middle so the
   message labels are readable; the actor names are off screen until scrolled.
+
+## Audit of 10 Dec 2026, evening: what was found and fixed
+
+A read-through of the whole tree, with each finding reproduced or traced in
+the code before it was fixed.
+
+- `tamper` and `reorder` reported DEFENDED against a server with an
+  `--allow-client` list. That server drops the anonymous attacker right after
+  the handshake, and the demos counted the close as a refusal. Every record
+  demo now starts by getting a genuine request answered; only after that
+  does a close mean anything. `crack --live --auth` signs as the client, so
+  an allowlisted server can be tested properly.
+- `downgrade` had no control: a peer that closes every connection passed. It
+  now checks first that the genuine hello is answered.
+- The length-prefix step of `tamper` made the length one byte longer, so the
+  server only waited for a byte that never came: the tag was never checked.
+  It now announces a shorter, complete frame, which reaches the tag check.
+  (A shortened frame fails the tag whether or not the length is in the AAD,
+  so the demo shows the frame is refused; that the length is authenticated
+  is shown by the record-layer unit tests.)
+- `reorder` dropped frame 1 instead of reordering. It now sends frame 2,
+  then frame 1.
+- The chat client followed redirects, and reqwest keeps `x-api-key`
+  (Anthropic) on a redirect to another host. Redirects are now refused.
+- A damaged `known_servers.json` was read as empty: pinned servers fell back
+  to trust on first use and the next write dropped the other pins. It is
+  now an error, and the file is written atomically.
+- The PQ client handshake had no timeout; a silent listener hung `pq-cli`.
+- Wallet labels could be duplicated by concurrent creates (the check and the
+  write were separate steps), and a label `0X<address>` was allowed and then
+  unreachable. Adding a wallet now holds `wallets.lock`; `0x` is refused in
+  any case.
+- `--help` printed the value of `PQ_MCP_TOKEN` (`pq-cli`, `pqmcp`).
+- The self-test could panic on a short address or a multi-byte character at
+  byte 160, and its duplicate-import check passed for any error.
+- A one-shot chat at a terminal never asked; it declined. It asks now.
+- A failed `accept` ended the PQ listener.
+- The web console: a language change wiped the demo caption; the clipboard
+  fallback could leave an exported mnemonic in the page; ABEL-002 did not
+  search log notifications; ABEL-003 never tried a request without the
+  token; and the "browser gives up half way" test passed even with the
+  cleanup removed, because the next run swept the leftovers itself.
+- SECURITY.md cited tests for "either half of the key agreement suffices"
+  that did not test the channel's key schedule. `keys_depend_on_both_shared_secrets`
+  does.
+
+Now 170 workspace tests, 9 frontend tests and 82 browser checks (`make web-autotest`: AUTOTEST PASS 82/82).
+

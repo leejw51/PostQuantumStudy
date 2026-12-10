@@ -642,3 +642,48 @@ async fn tool_rounds_survive_a_failed_turn() {
     assert_eq!(second.len(), 2, "{second:#?}");
     assert_eq!(second[1], json!({ "role": "user", "content": "first" }));
 }
+
+/// An API (or a gateway in front of it) that redirects elsewhere: the
+/// request is not repeated at the new address, so neither the key nor the
+/// conversation reaches it. reqwest would keep `x-api-key` on such a hop.
+#[tokio::test]
+async fn a_redirect_is_not_followed_with_the_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let (elsewhere, elsewhere_url) = fake_api(vec![]).await;
+    let redirect = {
+        let to = elsewhere_url.clone();
+        move |uri: axum::http::Uri| {
+            let to = format!("{to}{}", uri.path());
+            async move {
+                (
+                    axum::http::StatusCode::TEMPORARY_REDIRECT,
+                    [(axum::http::header::LOCATION, to)],
+                )
+            }
+        }
+    };
+    let app = Router::new()
+        .route("/v1/messages", post(redirect.clone()))
+        .route("/chat/completions", post(redirect));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    for (key, base, provider) in [
+        ("ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "anthropic"),
+        ("OPENAI_API_KEY", "OPENAI_BASE_URL", "openai"),
+    ] {
+        let env = [(key, "secret-key-value"), (base, url.as_str())];
+        let run = chat(dir.path(), &env, &["-p", provider, "hi"]).await;
+        assert!(!run.ok, "{provider}");
+        assert!(
+            run.stderr.contains("redirect") && run.stderr.contains("not followed"),
+            "{provider}: {}",
+            run.stderr
+        );
+        assert!(
+            elsewhere.seen.lock().unwrap().is_empty(),
+            "{provider}: the request was repeated at the redirect target"
+        );
+    }
+}

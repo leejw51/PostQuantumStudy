@@ -34,7 +34,7 @@ when `pq-web` is run directly, every interface under `make start`.
 
 | #   | Assumption in a normal MCP setup | Quantum status | What this code does | Where | Test |
 |-----|----------------------------------|----------------|---------------------|-------|------|
-| A1  | TLS 1.3 key exchange (X25519 / ECDHE) stays secret | Broken by Shor. Recorded traffic decrypts later. | Hybrid X25519 + ML-KEM-768; both secrets are HKDF input | `channel/handshake.rs` `derive_keys` | `round_trip_gives_equal_keys`; crack demo `classical` (explained only) |
+| A1  | TLS 1.3 key exchange (X25519 / ECDHE) stays secret | Broken by Shor. Recorded traffic decrypts later. | Hybrid X25519 + ML-KEM-768; both secrets are HKDF input | `channel/handshake.rs` `derive_keys` | `round_trip_gives_equal_keys`, `keys_depend_on_both_shared_secrets`; crack demo `classical` (explained only) |
 | A2  | Server certificate signature (ECDSA / RSA) proves identity | Broken by Shor. Attacker forges the server and sits in the middle. | Ed25519 + ML-DSA-65 over the transcript, valid only if both verify; client pins the key fingerprint | `channel/identity.rs` `verify`, `handshake.rs` `finish` | `each_half_is_required`, `wrong_server_key_rejected`, `real_key_with_attacker_signature_rejected`; demo `mitm` |
 | A3  | stdio is safe because it is local | Holds only on a trusted host. Any process that can read the pipe sees plaintext. | Documented, not fixed. `pq_info` reports per session whether it is post-quantum. | `server.rs` `TransportKind` | selftest "pq_info reports how this session is protected" |
 | A4  | AEAD is safe | Grover halves the exponent; 256-bit keys keep about 128 bits. Acceptable. | ChaCha20-Poly1305, 256-bit keys; length and direction are authenticated | `channel/record.rs` | `one_bit_flip_is_an_error`, `frame_from_the_other_direction_rejected`; demo `tamper` |
@@ -43,32 +43,41 @@ when `pq-web` is run directly, every interface under `make start`.
 | A7  | Replayed messages are harmless | A protocol problem, not a quantum one: a replayed tool call repeats an action | Sequence number is the AEAD nonce and is never sent; a replayed, dropped or reordered frame fails the tag and the session closes | `record.rs` | `replayed_frame_rejected`, `out_of_order_and_dropped_frames_rejected`; demos `replay`, `reorder` |
 | A8  | Negotiation cannot be downgraded | Attacker removes PQ from the hello | One suite, hybrid, no fallback. Both hellos are hashed; the hash is signed and is HKDF `info` | `handshake.rs` `server_respond`, `transcript_hash` | `hello_without_pq_suite_rejected`, `server_choosing_classical_suite_rejected`, `tampered_transcript_rejected`; demo `downgrade` |
 | A9  | Any client may call any tool | MCP servers often have no auth | PQ channel: optional client signature checked against `--allow-client` fingerprints. All transports: `--allow-tool` allowlist. HTTP: optional bearer token. **Off by default.** | `channel/io.rs` `accept`, `server.rs` `tool_allowed` | `client_allowlist`, integration tests `allow_tool_*`, `allow_client_*`, `http_bearer_token` |
-| A10 | Lattice problems (MLWE / MSIS) stay hard | Believed quantum-resistant, not proven | Hybrid in the channel (X25519 + ML-KEM-768, Ed25519 + ML-DSA-65) and in the envelope (secp256k1 + ML-KEM-1024): there a lattice break alone exposes nothing. **Wallet signatures are ML-DSA-87 alone: a lattice break would forge them** | `derive_keys`, `identity.rs` | `each_half_is_required`, `envelope::tests::both_halves_are_required` |
+| A10 | Lattice problems (MLWE / MSIS) stay hard | Believed quantum-resistant, not proven | Hybrid in the channel (X25519 + ML-KEM-768, Ed25519 + ML-DSA-65) and in the envelope (secp256k1 + ML-KEM-1024): there a lattice break alone exposes nothing. **Wallet signatures are ML-DSA-87 alone: a lattice break would forge them** | `derive_keys`, `identity.rs` | `keys_depend_on_both_shared_secrets`, `each_half_is_required`, `envelope::tests::both_halves_are_required` |
 
 ## Crack demos
 
 Each demo plays the attacker against the real handshake and record code. Run them with
 `pq-cli crack` (through the `crack_run` tool, in-process server), `pq-cli crack --live -t pq`
-(against a running `pq-mcp pq` listener), or the web console's "Break the assumptions" page.
+(against a running `pq-mcp pq` listener; add `--auth` when it has an `--allow-client` list), or
+the web console's "Break the assumptions" page.
 
 | Demo | Attack | Expected observation |
 |------|--------|----------------------|
-| `downgrade` | Send a classical-only hello; send a hybrid hello with the ML-KEM key removed; answer a client with a ServerHello that picks the classical suite | No ServerHello, connection closed; client refuses |
+| `downgrade` | Send a classical-only hello; send a hybrid hello with the ML-KEM key removed; answer a client with a ServerHello that picks the classical suite | No ServerHello, connection closed; client refuses. The genuine hello is answered (control) |
 | `mitm` | Answer with the attacker's key; present the real key with the attacker's signature; relay the real ServerHello with one bit of the key share changed | Client refuses all three; the unmodified relay is accepted (control) |
 | `replay` | Send a captured encrypted request twice | First gets a reply, second gets none and the session closes |
-| `tamper` | Flip one bit in the ciphertext, in the tag, in the length prefix | No reply, session closes |
-| `reorder` | Deliver frame 2 before frame 1 | No reply, session closes |
+| `tamper` | After a genuine request is answered, flip one bit in the ciphertext, in the tag, or in the length prefix (so it announces a shorter, complete frame) | No reply, session closes |
+| `reorder` | After a genuine request is answered (control), deliver frame 2, then frame 1 | No reply, session closes |
 | `oversize` | The ABEL-004 class: announce a 4 GiB first message; inside a session announce 4 GiB, 1 MiB + 1, 0 and 15 bytes, and send 8 | Connection closes on the length prefix; nothing is allocated. A genuine request is answered (control) |
 | `canonical` | The ABEL-001 class: send a hello where one value has a second byte form (ML-KEM coefficient + q, X25519 key with the top bit set or as 9 + p, suite list repeated or unsorted, one trailing byte); answer a client with a re-encoded ServerHello | Server sends no ServerHello; client refuses. The unmodified hello is answered (control) |
 | `classical` | Harvest now, decrypt later | **Explained, not executed.** |
 
-A demo reports `defended: true` only if every attempt was made and refused.
-Two kinds of negative control check that a demo can fail (tests in `mcp/src/attacks.rs`):
+A demo reports `defended: true` only if every attempt was made and refused. Every executed
+demo has a control step: the server must answer a genuine message, so a close or silence after
+an attack is not mistaken for a refusal by a server that drops every connection. In `replay`,
+`tamper` and `reorder` the genuine request is sent in the same session, before the attack. Negative controls check
+that a demo can fail (tests in `mcp/src/attacks.rs`):
 
 - `attacks::tests::demos_detect_an_undefended_server` runs `downgrade` against a stand-in
   that answers any hello.
+- `attacks::tests::downgrade_is_not_defended_by_a_peer_that_closes_everything` runs it against
+  a peer that closes every connection.
 - `attacks::tests::record_demos_detect_a_server_that_checks_nothing` runs `replay`, `tamper`
   and `reorder` against a stand-in that completes the real handshake and then checks nothing.
+- `attacks::tests::record_demos_need_a_session_the_server_keeps` runs them against a real
+  server with an `--allow-client` list that drops the anonymous attacker after the handshake;
+  with a listed key the same demos run and pass.
 
 Each must report not defended. `mitm`, `canonical` and `oversize` have no such stand-in.
 
@@ -167,8 +176,8 @@ tries each against the running server. ABEL-001 is the section above.
 
 | Finding | In Abelian | Here | Check |
 |---|---|---|---|
-| ABEL-002 | wallet creation printed root seed material | `wallet_create` returns public keys only; the mnemonic leaves through one tool with `confirm=true`; nothing secret is logged | creates a wallet, then searches every tool output and the server log for its mnemonic; `mcp/tests/secrets.rs` does the same with trace logging requested |
-| ABEL-003 | RPC with no authentication and no bind restriction | listeners bind to loopback when the programs are run directly (not under `make start`, see below); HTTP refuses a foreign `Host` or `Origin` | binds checked, two foreign requests refused with 403 |
+| ABEL-002 | wallet creation printed root seed material | `wallet_create` returns public keys only; the mnemonic leaves through one tool with `confirm=true`; nothing secret is logged | creates a wallet, then searches every tool output, the log notifications sent to the client, and the server log for its mnemonic; `mcp/tests/secrets.rs` does the same with trace logging requested |
+| ABEL-003 | RPC with no authentication and no bind restriction | listeners bind to loopback when the programs are run directly (not under `make start`, see below); HTTP refuses a foreign `Host` or `Origin` | binds checked, two foreign requests refused with 403; a request without a bearer token is refused with 401 when `PQ_MCP_TOKEN` is set, and without a token the step passes only if every listener is on loopback |
 | ABEL-004 | oversized P2P message allocated before being checked | length checked against the limit before allocation, in the handshake and in records | the `oversize` demo |
 
 Under `make start` (0.0.0.0) the bind check fails and the finding does
@@ -220,6 +229,8 @@ anything a tool returns to the model can be recorded and read later.
   their results would go to the provider.
 - A turn stops after 12 tool rounds.
 - API keys are read from the environment and sent only to their own provider.
+  Redirects are not followed: a reply that redirects elsewhere is an error,
+  so neither the key nor the conversation is sent to the new address.
 
 ## Known limitations
 

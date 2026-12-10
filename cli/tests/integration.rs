@@ -909,6 +909,7 @@ async fn crack_demos_against_the_live_pq_listener() {
     let target = pq_mcp::attacks::Target::Tcp {
         addr: server.pq_addr.clone().unwrap(),
         fingerprint,
+        identity: None,
     };
     let reports = pq_mcp::attacks::run_all(&target).await;
     assert_eq!(reports.len(), pq_mcp::attacks::DEMOS.len());
@@ -924,6 +925,128 @@ async fn crack_demos_against_the_live_pq_listener() {
         .expect("server survived the attacks");
     assert!(c.request("ping", Value::Null).await.is_ok());
     c.close().await;
+}
+
+/// `crack --live` against a server with an `--allow-client` list. Without
+/// `--auth` the server drops every attacker session after the handshake, so
+/// the record demos cannot run and must not report a defence. With `--auth`
+/// (the listed client key) they run, and every attack is refused.
+#[tokio::test]
+async fn crack_live_against_an_allowlisted_server() {
+    let dir = tempfile::tempdir().unwrap();
+    let client_dir = dir.path().join("client");
+    let listed = Store::open(&client_dir)
+        .unwrap()
+        .load_or_create_identity("client")
+        .unwrap()
+        .public()
+        .fingerprint_hex();
+    let server = Server::start(
+        &dir.path().join("server"),
+        &[],
+        "pq",
+        &["--allow-client", &listed],
+    );
+    let crack = |auth: bool| {
+        let mut cmd = Command::new(cli_bin());
+        cmd.arg("--data-dir")
+            .arg(&client_dir)
+            .args(["crack", "--live", "-t", "pq", "--json", "--addr"])
+            .arg(server.pq_addr.as_deref().unwrap())
+            .arg("--server-key")
+            .arg(server.fingerprint.as_deref().unwrap());
+        if auth {
+            cmd.arg("--auth");
+        }
+        cmd.output().unwrap()
+    };
+    let defended = |out: &std::process::Output| -> Vec<(String, bool)> {
+        let text = String::from_utf8_lossy(&out.stdout);
+        let line = text
+            .lines()
+            .find(|l| l.starts_with('['))
+            .expect("json report");
+        serde_json::from_str::<Vec<Value>>(line)
+            .unwrap()
+            .iter()
+            .filter(|r| r["executed"] == true)
+            .map(|r| (r["id"].as_str().unwrap().to_string(), r["defended"] == true))
+            .collect()
+    };
+
+    let anonymous = crack(false);
+    assert!(!anonymous.status.success());
+    for (id, ok) in defended(&anonymous) {
+        if ["replay", "tamper", "reorder", "oversize"].contains(&id.as_str()) {
+            assert!(!ok, "{id} claimed a defence without a session");
+        }
+    }
+    let signed = crack(true);
+    assert!(
+        signed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&signed.stderr)
+    );
+    for (id, ok) in defended(&signed) {
+        assert!(ok, "{id} with a listed key");
+    }
+}
+
+/// A listener that accepts TCP and then never answers: the client gives up
+/// with a clear error instead of waiting for ever.
+#[tokio::test]
+async fn pq_handshake_with_a_silent_listener_times_out() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let held = tokio::spawn(async move {
+        let mut open = Vec::new();
+        while let Ok((s, _)) = listener.accept().await {
+            open.push(s);
+        }
+    });
+    let started = std::time::Instant::now();
+    let r = tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        McpClient::connect(Endpoint::Pq {
+            addr,
+            pin: ServerPin::Fingerprint([0; 32]),
+            identity: None,
+        }),
+    )
+    .await
+    .expect("the client must give up on its own");
+    match r {
+        Err(ClientError::Transport(e)) => assert!(e.contains("timed out"), "{e}"),
+        Err(other) => panic!("unexpected error {other}"),
+        Ok(_) => panic!("connected to a silent listener"),
+    }
+    assert!(started.elapsed() < std::time::Duration::from_secs(30));
+    held.abort();
+}
+
+/// `--help` names the variable a token can come from, never its value.
+#[test]
+fn help_does_not_print_the_token() {
+    for (program, args) in [
+        (cli_bin().into(), vec!["--help"]),
+        (server_bin(), vec!["http", "--help"]),
+        (server_bin(), vec!["serve", "--help"]),
+    ] {
+        let out = Command::new(&program)
+            .args(&args)
+            .env("PQ_MCP_TOKEN", "canary-token-4711")
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            text.contains("PQ_MCP_TOKEN"),
+            "{program:?} {args:?}: {text}"
+        );
+        assert!(
+            !text.contains("canary-token-4711"),
+            "{program:?} {args:?}: {text}"
+        );
+    }
 }
 
 /// Plaintext on the PQ port gets nothing back: no banner, no error text.

@@ -470,6 +470,8 @@ async fn crack_live(
     let target = attacks::Target::Tcp {
         addr: state.pq_addr.clone(),
         fingerprint,
+        // The backend's own server has no --allow-client list.
+        identity: None,
     };
     let reports = if body.demo == "all" {
         attacks::run_all(&target).await
@@ -674,18 +676,37 @@ async fn secrets_steps(
         .as_str()
         .unwrap_or_default()
         .to_string();
+    // The server also sends log notifications (`notifications/message`)
+    // with its replies: they are output too, so they are searched as well.
+    let mut notifications = 0;
+    while let Some(n) = client
+        .next_notification(std::time::Duration::from_millis(100))
+        .await
+    {
+        outputs += &n.to_string();
+        notifications += 1;
+        if notifications >= 500 {
+            break;
+        }
+    }
     let words: Vec<&str> = mnemonic.split(' ').collect();
     let leaked =
         |text: &str| words.len() != 24 || words.windows(4).any(|w| text.contains(&w.join(" ")));
     steps.push(check(
         "create a wallet, read it back, list wallets, sign: search every output for the mnemonic",
         if leaked(&outputs) {
-            "the mnemonic IS in a tool output".to_string()
+            "the mnemonic IS in a tool output or a log notification".to_string()
         } else {
-            format!("not present in {} bytes of tool output", outputs.len())
+            format!(
+                "not present in {} bytes of tool output and {notifications} log notification(s)",
+                outputs.len()
+            )
         },
         !leaked(&outputs) && !outputs.contains("\"mnemonic\""),
     ));
+    // The server's log reaches this process through a pipe and a reader
+    // thread: give a line written during the export a moment to arrive.
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     let (log, discarded) = state
         .server_log
         .lock()
@@ -796,11 +817,57 @@ async fn advisory_rpc(state: &AppState) -> attacks::Report {
             Err(e) => check(attempt, format!("request failed: {e}"), false),
         });
     }
+    // Authentication: call with no bearer token at all.
+    let token = mcp_token();
+    let attempt = "call it without a bearer token";
+    let sent = http
+        .post(&state.http_url)
+        .header("Accept", "application/json, text/event-stream")
+        .json(&init)
+        .send()
+        .await;
+    steps.push(match (sent, &token) {
+        (Ok(response), Some(_)) => {
+            let status = response.status();
+            check(
+                attempt,
+                if status == StatusCode::UNAUTHORIZED {
+                    "refused with 401: the token is required".to_string()
+                } else {
+                    format!("ANSWERED with {} although a token is set", status.as_u16())
+                },
+                status == StatusCode::UNAUTHORIZED,
+            )
+        }
+        // No token is configured: the loopback bind checked above is then
+        // the only guard, and the step is judged by it.
+        (Ok(response), None) => {
+            let binds_local = state.mcp_binds.iter().all(|a| bind_is_local(a));
+            check(
+                attempt,
+                format!(
+                    "answered with {}: no authentication is configured, so {}",
+                    response.status().as_u16(),
+                    if binds_local {
+                        "only the loopback bind keeps other machines out"
+                    } else {
+                        "ANYONE who can reach the port can call every tool"
+                    }
+                ),
+                binds_local,
+            )
+        }
+        (Err(e), _) => check(attempt, format!("request failed: {e}"), false),
+    });
     advisory_report(
         "abel-003",
         "ABEL-003: unauthenticated RPC",
         "Abelian's GetWork RPC had no authentication and no bind restriction. Try to reach this server's RPC as someone who is not a local client.",
-        "Listeners bind to loopback by default, and HTTP refuses a foreign Host or Origin. A bearer token (--token) and a client allowlist on the PQ channel (--allow-client) exist but are off here: any local process can call the tools.",
+        if token.is_some() {
+            "HTTP refuses a foreign Host or Origin and a request without the bearer token. The PQ channel's client allowlist (--allow-client) is a separate setting."
+        } else {
+            "Listeners bind to loopback by default, and HTTP refuses a foreign Host or Origin. A bearer token (--token) and a client allowlist on the PQ channel (--allow-client) exist but are off here: any local process can call the tools."
+        },
         format!("live server at {}", state.http_url),
         started,
         steps,
@@ -817,6 +884,8 @@ async fn advisory(State(state): State<Arc<AppState>>) -> Json<Value> {
     let target = attacks::Target::Tcp {
         addr: state.pq_addr.clone(),
         fingerprint,
+        // The backend's own server has no --allow-client list.
+        identity: None,
     };
     let mut reports = Vec::new();
     for id in ["canonical", "oversize"] {

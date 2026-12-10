@@ -27,8 +27,15 @@ type BoxStream = Box<dyn Stream>;
 pub enum Target {
     /// A throwaway in-process server (echoes every message).
     InProcess(Arc<Identity>),
-    /// A running `pq-mcp pq` server.
-    Tcp { addr: String, fingerprint: [u8; 32] },
+    /// A running `pq-mcp pq` server. `identity` signs the attacker's
+    /// sessions, for a server that only accepts clients on its
+    /// `--allow-client` list; without it such a server drops every session
+    /// right after the handshake, and the record demos cannot run.
+    Tcp {
+        addr: String,
+        fingerprint: [u8; 32],
+        identity: Option<Arc<Identity>>,
+    },
 }
 
 impl Target {
@@ -52,6 +59,14 @@ impl Target {
 
     fn pin(&self) -> ServerPin {
         ServerPin::Fingerprint(self.fingerprint())
+    }
+
+    /// The client identity the attacker's sessions present, if any.
+    fn identity(&self) -> Option<&Identity> {
+        match self {
+            Target::InProcess(_) => None,
+            Target::Tcp { identity, .. } => identity.as_deref(),
+        }
     }
 
     async fn dial(&self) -> Result<BoxStream, ChannelError> {
@@ -157,11 +172,11 @@ pub async fn run(id: &str, target: &Target) -> Result<Report, String> {
 /// How many steps each demo runs when nothing gets in its way.
 fn designed_steps(id: &str) -> usize {
     match id {
-        "downgrade" => 3,
+        "downgrade" => 4,
         "mitm" => 4,
         "replay" => 2,
         "tamper" => 3,
-        "reorder" => 1,
+        "reorder" => 2,
         "canonical" => 9,
         "oversize" => 6,
         "classical" => 3,
@@ -234,6 +249,36 @@ fn blank(
     }
 }
 
+/// Control step: the genuine hello does get a ServerHello. Without it, a
+/// peer that closes every connection (or speaks another protocol) would
+/// pass every "refused" step below.
+async fn hello_is_answered(target: &Target, hello: &[u8]) -> Step {
+    let attempt = "control: send the genuine hybrid ClientHello";
+    let mut stream = match target.dial().await {
+        Ok(s) => s,
+        Err(e) => return step(attempt, format!("could not connect: {e}"), false),
+    };
+    if let Err(e) = write_msg(&mut stream, hello).await {
+        return step(attempt, format!("could not send: {e}"), false);
+    }
+    match tokio::time::timeout(TIMEOUT, read_msg(&mut stream)).await {
+        Ok(Ok(reply)) => match ServerHello::decode(&reply) {
+            Ok(_) => step(
+                attempt,
+                format!("server answered with a {}-byte ServerHello", reply.len()),
+                true,
+            ),
+            Err(e) => step(
+                attempt,
+                format!("the answer is not a ServerHello: {e}"),
+                false,
+            ),
+        },
+        Ok(Err(e)) => step(attempt, format!("no ServerHello: {e}"), false),
+        Err(_) => step(attempt, "no answer within 5 s", false),
+    }
+}
+
 /// Send a raw hello and report whether the server answered it.
 async fn hello_is_refused(target: &Target, hello: &[u8], what: &str) -> Step {
     let attempt = format!("send {what}");
@@ -282,6 +327,9 @@ async fn downgrade(target: &Target) -> Report {
             return r;
         }
     };
+
+    r.steps
+        .push(hello_is_answered(target, genuine.hello_bytes()).await);
 
     let mut classical = base.clone();
     classical.suites = vec![SUITE_X25519_ONLY];
@@ -430,7 +478,12 @@ async fn session(target: &Target) -> Result<(Reader, Writer), ChannelError> {
     let stream = target.dial().await?;
     let (r, w, _) = tokio::time::timeout(
         TIMEOUT,
-        channel::connect(stream, &target.pin(), None, ChannelConfig::default()),
+        channel::connect(
+            stream,
+            &target.pin(),
+            target.identity(),
+            ChannelConfig::default(),
+        ),
     )
     .await
     .map_err(|_| ChannelError::Io("handshake timed out".into()))??;
@@ -510,6 +563,51 @@ async fn replay(target: &Target) -> Report {
     r
 }
 
+/// A session in which the server has just answered one genuine request.
+/// Only then does a later silence or close mean the attacker's frame was
+/// refused: a server that drops this client anyway (an `--allow-client`
+/// list without the attacker's key, a server that is shutting down) would
+/// otherwise look like a defence.
+async fn primed_session(target: &Target) -> Result<(Reader, Writer), String> {
+    let (mut reader, mut writer) = session(target)
+        .await
+        .map_err(|e| format!("no session: {e}"))?;
+    writer
+        .send(PROBE)
+        .await
+        .map_err(|e| format!("control request could not be sent: {e}"))?;
+    let control = expect_reply(&mut reader, "control").await;
+    if control.ok {
+        Ok((reader, writer))
+    } else {
+        Err(format!(
+            "control failed, so a refusal would prove nothing: the server did not answer a genuine request ({})",
+            control.observed
+        ))
+    }
+}
+
+/// Flip one bit of the length prefix so that it announces FEWER bytes than
+/// follow. The receiver then reads a complete (shorter) frame and runs the
+/// tag check on it: the length is authenticated, so that check must fail.
+/// A longer length would only leave the receiver waiting for bytes.
+fn shorten_length(frame: &mut [u8]) -> Result<usize, String> {
+    let len = u32::from_be_bytes([frame[0], frame[1], frame[2], frame[3]]) as usize;
+    let low = frame[3];
+    if low == 0 {
+        return Err("the frame length has no set bit in its low byte".into());
+    }
+    let bit = low.isolate_lowest_one();
+    let shorter = len - usize::from(bit);
+    if shorter < channel::record::TAG_LEN {
+        return Err(format!(
+            "a {shorter}-byte frame would be shorter than its tag"
+        ));
+    }
+    frame[3] ^= bit;
+    Ok(shorter)
+}
+
 async fn tamper(target: &Target) -> Report {
     let mut r = blank(
         "tamper",
@@ -519,31 +617,43 @@ async fn tamper(target: &Target) -> Report {
         "ChaCha20-Poly1305 authenticates ciphertext, length and direction. One wrong bit anywhere fails the tag; the receiver sends nothing and closes.",
     );
     for (what, at) in [
-        ("the ciphertext", 20usize),
-        ("the authentication tag", usize::MAX),
-        ("the length prefix", 3),
+        ("the ciphertext", Some(20usize)),
+        ("the authentication tag", Some(usize::MAX)),
+        ("the length prefix (to a shorter, complete frame)", None),
     ] {
         let attempt = format!("flip one bit in {what} of an encrypted request");
-        match session(target).await {
-            Ok((mut reader, mut writer)) => match writer.seal_only(PROBE) {
-                Ok(mut frame) => {
-                    let at = at.min(frame.len() - 1);
-                    frame[at] ^= 0x01;
-                    let _ = writer.send_raw(&frame).await;
-                    // A changed length leaves the receiver waiting for bytes
-                    // that never come; closing our side shows it still gets
-                    // no plaintext out of the frame.
-                    if at < 4 {
-                        writer.shutdown().await;
-                    }
-                    r.steps.push(expect_closed(&mut reader, &attempt).await);
+        let (mut reader, mut writer) = match primed_session(target).await {
+            Ok(session) => session,
+            Err(e) => {
+                r.steps.push(step(attempt, e, false));
+                continue;
+            }
+        };
+        let mut frame = match writer.seal_only(PROBE) {
+            Ok(frame) => frame,
+            Err(e) => {
+                r.steps.push(step(attempt, e.to_string(), false));
+                continue;
+            }
+        };
+        match at {
+            Some(at) => {
+                let at = at.min(frame.len() - 1);
+                frame[at] ^= 0x01;
+            }
+            None => {
+                if let Err(e) = shorten_length(&mut frame) {
+                    r.steps.push(step(attempt, e, false));
+                    continue;
                 }
-                Err(e) => r.steps.push(step(attempt, e.to_string(), false)),
-            },
-            Err(e) => r
-                .steps
-                .push(step(attempt, format!("no session: {e}"), false)),
+            }
         }
+        if let Err(e) = writer.send_raw(&frame).await {
+            r.steps
+                .push(step(attempt, format!("could not send: {e}"), false));
+            continue;
+        }
+        r.steps.push(expect_closed(&mut reader, &attempt).await);
     }
     r
 }
@@ -627,23 +737,36 @@ async fn reorder(target: &Target) -> Report {
         "reorder",
         &["A7"],
         "Reorder frames",
-        "Hold back the first of two encrypted requests and deliver the second one first.",
+        "Hold back the first of two encrypted requests and deliver the second one first, then the first.",
         "Each frame only decrypts at its own position in the stream, so dropping or reordering frames ends the session.",
     );
-    match session(target).await {
-        Ok((mut reader, mut writer)) => match (writer.seal_only(PROBE), writer.seal_only(PROBE)) {
-            (Ok(_first), Ok(second)) => {
-                let _ = writer.send_raw(&second).await;
-                r.steps
-                    .push(expect_closed(&mut reader, "deliver frame #2 before frame #1").await);
+    let (mut reader, mut writer) = match primed_session(target).await {
+        Ok(session) => {
+            r.steps.push(step(
+                "control: send a genuine encrypted request",
+                "server replied",
+                true,
+            ));
+            session
+        }
+        Err(e) => {
+            r.steps
+                .push(step("control: send a genuine encrypted request", e, false));
+            return r;
+        }
+    };
+    let attempt = "deliver frame #2, then frame #1";
+    match (writer.seal_only(PROBE), writer.seal_only(PROBE)) {
+        (Ok(first), Ok(second)) => {
+            let swapped = [second, first].concat();
+            match writer.send_raw(&swapped).await {
+                Ok(()) => r.steps.push(expect_closed(&mut reader, attempt).await),
+                Err(e) => r
+                    .steps
+                    .push(step(attempt, format!("could not send: {e}"), false)),
             }
-            (Err(e), _) | (_, Err(e)) => {
-                r.steps.push(step("seal two frames", e.to_string(), false))
-            }
-        },
-        Err(e) => r
-            .steps
-            .push(step("open a session", format!("failed: {e}"), false)),
+        }
+        (Err(e), _) | (_, Err(e)) => r.steps.push(step(attempt, e.to_string(), false)),
     }
     r
 }
@@ -892,11 +1015,11 @@ mod tests {
     /// taken from `designed_steps`, so a step that silently stops running
     /// fails this test.
     const STEPS: &[(&str, usize)] = &[
-        ("downgrade", 3),
+        ("downgrade", 4),
         ("mitm", 4),
         ("replay", 2),
         ("tamper", 3),
-        ("reorder", 1),
+        ("reorder", 2),
         ("canonical", 9),
         ("oversize", 6),
         ("classical", 3),
@@ -976,6 +1099,7 @@ mod tests {
         let target = Target::Tcp {
             addr,
             fingerprint: [0u8; 32],
+            identity: None,
         };
         let reports = run_all(&target).await;
         assert_eq!(reports.len(), DEMOS.len());
@@ -1031,7 +1155,11 @@ mod tests {
                 });
             }
         });
-        Target::Tcp { addr, fingerprint }
+        Target::Tcp {
+            addr,
+            fingerprint,
+            identity: None,
+        }
     }
 
     /// Negative controls: the record-layer demos must notice a server that
@@ -1039,7 +1167,7 @@ mod tests {
     #[tokio::test]
     async fn record_demos_detect_a_server_that_checks_nothing() {
         let target = weak_server().await;
-        for (id, steps) in [("replay", 2), ("tamper", 3), ("reorder", 1)] {
+        for (id, steps) in [("replay", 2), ("tamper", 3), ("reorder", 2)] {
             let r = run(id, &target).await.unwrap();
             assert!(r.executed);
             assert_eq!(r.steps.len(), steps, "{id}: {:#?}", r.steps);
@@ -1075,12 +1203,116 @@ mod tests {
         let target = Target::Tcp {
             addr,
             fingerprint: [0u8; 32],
+            identity: None,
         };
         let r = run("downgrade", &target).await.unwrap();
         assert!(
             !r.defended,
             "a server that answers a classical hello must be flagged"
         );
-        assert!(r.steps[0].observed.contains("ANSWERED"));
+        assert!(r.steps[1].observed.contains("ANSWERED"));
+    }
+
+    /// A peer that closes every connection without reading a byte. The
+    /// "refused" steps of `downgrade` all see a close; only the control
+    /// step (the genuine hello is answered) can tell this apart from a
+    /// defence.
+    #[tokio::test]
+    async fn downgrade_is_not_defended_by_a_peer_that_closes_everything() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        tokio::spawn(async move {
+            while let Ok((s, _)) = listener.accept().await {
+                drop(s);
+            }
+        });
+        let target = Target::Tcp {
+            addr,
+            fingerprint: [0u8; 32],
+            identity: None,
+        };
+        let r = run("downgrade", &target).await.unwrap();
+        assert!(!r.defended, "{:#?}", r.steps);
+        assert!(r.steps[0].attempt.starts_with("control"), "{:#?}", r.steps);
+        assert!(!r.steps[0].ok, "{:#?}", r.steps);
+    }
+
+    /// A real `channel::accept` server with an `--allow-client` list: it
+    /// completes the handshake, then drops any client that is not listed.
+    async fn allowlist_server(allowed: &Identity) -> (Target, String) {
+        let identity = Arc::new(Identity::generate().unwrap());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let fingerprint = identity.public().fingerprint();
+        let policy = ClientPolicy::Allowlist(vec![allowed.public().fingerprint_hex()]);
+        tokio::spawn(async move {
+            while let Ok((s, _)) = listener.accept().await {
+                let (identity, policy) = (identity.clone(), policy.clone());
+                tokio::spawn(async move {
+                    if let Ok((mut r, mut w, _)) =
+                        channel::accept(s, &identity, &policy, Default::default()).await
+                    {
+                        while let Ok(Some(msg)) = r.recv().await {
+                            if w.send(&msg).await.is_err() {
+                                break;
+                            }
+                        }
+                    }
+                });
+            }
+        });
+        (
+            Target::Tcp {
+                addr: addr.clone(),
+                fingerprint,
+                identity: None,
+            },
+            addr,
+        )
+    }
+
+    /// Against a server that drops the attacker's session for not being on
+    /// its allowlist, the record demos never get a frame processed. That
+    /// must not be reported as a refused attack. With a listed identity the
+    /// same demos run and are refused for the right reason.
+    #[tokio::test]
+    async fn record_demos_need_a_session_the_server_keeps() {
+        let listed = Arc::new(Identity::generate().unwrap());
+        let (anonymous, addr) = allowlist_server(&listed).await;
+        for id in ["replay", "tamper", "reorder"] {
+            let r = run(id, &anonymous).await.unwrap();
+            assert!(!r.defended, "{id} passed without a session: {:#?}", r.steps);
+        }
+        for s in run("tamper", &anonymous).await.unwrap().steps {
+            assert!(s.observed.contains("control failed"), "{s:?}");
+        }
+        let signed = Target::Tcp {
+            addr,
+            fingerprint: anonymous.fingerprint(),
+            identity: Some(listed),
+        };
+        for id in ["replay", "tamper", "reorder"] {
+            let r = run(id, &signed).await.unwrap();
+            assert!(r.defended, "{id}: {:#?}", r.steps);
+        }
+    }
+
+    /// The length-prefix flip must yield a shorter, complete frame, so the
+    /// receiver reaches the tag check instead of waiting for more bytes.
+    #[test]
+    fn length_flip_announces_fewer_bytes() {
+        let mut sealer = channel::Sealer::new(
+            &[7u8; 32],
+            channel::Direction::ClientToServer,
+            channel::DEFAULT_REKEY_AFTER,
+        );
+        let mut frame = sealer.seal(PROBE).unwrap();
+        let before = frame.len() - 4;
+        let after = shorten_length(&mut frame).unwrap();
+        assert!(after < before && after >= channel::record::TAG_LEN);
+        let announced = u32::from_be_bytes([frame[0], frame[1], frame[2], frame[3]]) as usize;
+        assert_eq!(announced, after);
+        // Exactly one bit differs.
+        assert_eq!((before ^ after).count_ones(), 1);
     }
 }

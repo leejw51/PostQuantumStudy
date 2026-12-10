@@ -159,9 +159,20 @@ pub async fn serve_pq(
 ) -> anyhow::Result<()> {
     let options = Arc::new(options);
     loop {
-        let (stream, peer) = tokio::select! {
+        let accepted = tokio::select! {
             _ = ct.cancelled() => return Ok(()),
-            accepted = listener.accept() => accepted?,
+            accepted = listener.accept() => accepted,
+        };
+        // A failed accept is about one connection (the peer reset it while
+        // queued, or the process is out of file descriptors for a moment).
+        // It must not end the listener, and with it every later session.
+        let (stream, peer) = match accepted {
+            Ok(accepted) => accepted,
+            Err(e) => {
+                tracing::warn!("pq listener: accept failed: {e}");
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                continue;
+            }
         };
         let (app, options) = (app.clone(), options.clone());
         tokio::spawn(async move {

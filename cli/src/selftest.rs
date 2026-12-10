@@ -50,12 +50,13 @@ fn expect(
     }
 }
 
+/// At most 160 characters of `v`. By characters, not bytes: a server's
+/// text may hold any Unicode, and a check must report, never panic.
 fn short(v: &Value) -> String {
     let s = v.to_string();
-    if s.len() > 160 {
-        format!("{}...", &s[..160])
-    } else {
-        s
+    match s.char_indices().nth(160) {
+        Some((cut, _)) => format!("{}...", &s[..cut]),
+        None => s,
     }
 }
 
@@ -445,10 +446,17 @@ pub async fn run(c: &mut McpClient) -> Vec<Check> {
             json!({ "mnemonic": respelled, "label": format!("{tag}-dup") }),
         )
         .await;
+    // Refused for being a duplicate, not for any other reason (an empty
+    // phrase when the export above failed would be refused too).
     r.result(
         "wallet_import of an existing key (re-spaced phrase) is refused",
-        dup.map_err(err)
-            .and_then(|o| expect(o.is_error, o.text.clone(), "a duplicate wallet was created")),
+        dup.map_err(err).and_then(|o| {
+            expect(
+                o.is_error && o.text.contains("already exists"),
+                o.text.clone(),
+                format!("not refused as a duplicate: {}", o.text),
+            )
+        }),
     );
 
     // --- hybrid envelope --------------------------------------------------
@@ -681,7 +689,7 @@ pub async fn run(c: &mut McpClient) -> Vec<Check> {
             "completion/complete",
             json!({
                 "ref": { "type": "ref/resource", "uri": "pq://wallet/{address}" },
-                "argument": { "name": "address", "value": &address[..6] },
+                "argument": { "name": "address", "value": address.get(..6).unwrap_or(&address) },
             }),
         )
         .await;
@@ -841,4 +849,19 @@ fn rand_u32() -> u32 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.subsec_nanos())
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn short_cuts_at_a_character_not_a_byte() {
+        // A three-byte character straddling byte 160 must not panic.
+        let v = Value::String(format!("{}✓{}", "a".repeat(158), "b".repeat(300)));
+        let s = short(&v);
+        assert!(s.ends_with("..."));
+        assert_eq!(s.chars().count(), 163);
+        assert_eq!(short(&json!("tiny")), "\"tiny\"");
+    }
 }

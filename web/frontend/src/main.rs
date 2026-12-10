@@ -193,6 +193,22 @@ fn set_text(id: &str, text: &str) {
     el(id).set_text_content(Some(text));
 }
 
+/// Set the 3D scene's caption. `key` names a translated text, which is
+/// then redone when the language changes; a demo result (`None`) is left
+/// alone by a language change instead of being reset to the idle text.
+fn set_caption(text: &str, key: Option<&str>) {
+    let caption = el("viz-caption");
+    match key {
+        Some(key) => {
+            let _ = caption.set_attribute("data-i18n", key);
+        }
+        None => {
+            let _ = caption.remove_attribute("data-i18n");
+        }
+    }
+    caption.set_text_content(Some(text));
+}
+
 fn set_html(id: &str, html: &str) {
     el(id).set_inner_html(html);
 }
@@ -455,7 +471,7 @@ fn viz_init() {
     if mode != "webgl" {
         let _ = el("stage").class_list().add_1("static");
         if REPORTS.with_borrow(Vec::is_empty) {
-            set_text("viz-caption", t("c.viz.static"));
+            set_caption(t("c.viz.static"), Some("c.viz.static"));
         }
     }
 }
@@ -537,14 +553,14 @@ fn play_reports(from: usize, only_step: Option<usize>) {
                 };
                 if i < 0 {
                     mark(None);
-                    set_text("viz-caption", &format!("{title} · {verdict_text}"));
+                    set_caption(&format!("{title} · {verdict_text}"), None);
                 } else {
                     let step = i as usize + offset;
                     mark(Some(step));
                     let st = all_steps.get(step).unwrap_or(&Value::Null);
-                    set_text(
-                        "viz-caption",
+                    set_caption(
                         &format!("{title} · {} → {}", s(&st["attempt"]), s(&st["observed"])),
+                        None,
                     );
                 }
             });

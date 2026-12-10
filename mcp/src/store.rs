@@ -5,6 +5,7 @@
 //!   wallets/<address>.json    0600   one wallet per file (holds the mnemonic)
 //!   server_identity.json      0600   hybrid channel identity of the server
 //!   client_identity.json      0600   hybrid channel identity of the client
+//!   wallets.lock              0600   held while a wallet is added (labels stay unique)
 //! ```
 //!
 //! Files are written to a temp name and renamed, so a concurrent reader (the
@@ -159,16 +160,50 @@ impl Store {
         self.dir.join("wallets").join(format!("{address}.json"))
     }
 
+    /// Hold the wallet lock until the returned file is dropped. Checking
+    /// that an address or label is free and then writing the file must be
+    /// one step: the stdio and HTTP servers, and several processes, may add
+    /// wallets to the same folder at the same moment.
+    fn lock_wallets(&self) -> Result<Option<fs::File>, String> {
+        let path = self.dir.join("wallets.lock");
+        let mut options = fs::OpenOptions::new();
+        options.create(true).truncate(false).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let file = options
+            .open(&path)
+            .map_err(|e| format!("open {}: {e}", path.display()))?;
+        match file.lock() {
+            Ok(()) => Ok(Some(file)),
+            // A file system without locks (some network mounts): adding a
+            // wallet still works, as it did before the lock existed, only
+            // without protection against a concurrent add.
+            Err(e) if e.kind() == std::io::ErrorKind::Unsupported => {
+                tracing::warn!("{}: file locks are not supported here: {e}", path.display());
+                Ok(None)
+            }
+            Err(e) => Err(format!("lock {}: {e}", path.display())),
+        }
+    }
+
     /// Persist a wallet under `label`. Labels are unique.
     pub fn add_wallet(&self, wallet: &Wallet, label: Option<&str>) -> Result<WalletRecord, String> {
         let address = wallet.address();
+        let _lock = self.lock_wallets()?;
         let existing = self.list_wallets()?;
         if existing.iter().any(|w| w.address == address) {
             return Err(format!("wallet {address} already exists"));
         }
         let label = match label.map(str::trim).filter(|l| !l.is_empty()) {
             Some(l) => {
-                if l.chars().count() > 64 || l.starts_with("0x") || l.chars().any(char::is_control)
+                // "0x" in any case: lookups try addresses first and ignore
+                // case, so a label "0X<address>" would never be found.
+                if l.chars().count() > 64
+                    || l.to_ascii_lowercase().starts_with("0x")
+                    || l.chars().any(char::is_control)
                 {
                     return Err(
                         "label must be 1-64 printable characters and not start with 0x".into(),
@@ -422,6 +457,7 @@ mod tests {
         let other = Wallet::from_entropy(&[4; 32]);
         assert!(store.add_wallet(&other, Some("x")).is_err());
         assert!(store.add_wallet(&other, Some("0xabc")).is_err());
+        assert!(store.add_wallet(&other, Some("0Xabc")).is_err());
         assert!(store.add_wallet(&other, Some(&"l".repeat(65))).is_err());
         assert!(store.add_wallet(&other, Some("  ")).is_ok());
     }
@@ -702,5 +738,38 @@ mod tests {
         );
         assert_eq!(zero.public_json()["family"], zero.family());
         assert_eq!(two.summary_json()["family"], zero.family());
+    }
+
+    /// Several writers at once (threads here; processes behave the same,
+    /// the lock is on the file): exactly one gets a given label.
+    #[test]
+    fn concurrent_adds_keep_labels_unique() {
+        let (dir, _store) = store();
+        let path = dir.path().join("data");
+        let handles: Vec<_> = (0..8u8)
+            .map(|i| {
+                let path = path.clone();
+                std::thread::spawn(move || {
+                    let store = Store::open(path).unwrap();
+                    store
+                        .add_wallet(&Wallet::from_entropy(&[100 + i; 32]), Some("dup"))
+                        .is_ok()
+                })
+            })
+            .collect();
+        let won = handles
+            .into_iter()
+            .map(|h| h.join().unwrap())
+            .filter(|ok| *ok)
+            .count();
+        assert_eq!(won, 1);
+        let store = Store::open(&path).unwrap();
+        let labels: Vec<String> = store
+            .list_wallets()
+            .unwrap()
+            .into_iter()
+            .map(|w| w.label)
+            .collect();
+        assert_eq!(labels, ["dup"]);
     }
 }

@@ -28,6 +28,11 @@ fn start(dir: &std::path::Path) -> Web {
 
 /// Start `pq-web` on a free port with extra arguments.
 fn start_with(dir: &std::path::Path, args: &[&str]) -> Web {
+    start_with_token(dir, args, None)
+}
+
+/// `start_with`, with `PQ_MCP_TOKEN` set to `token` (or removed).
+fn start_with_token(dir: &std::path::Path, args: &[&str], token: Option<&str>) -> Web {
     // pq-web spawns pq-mcp from the same target directory.
     static BUILD: std::sync::Once = std::sync::Once::new();
     BUILD.call_once(|| {
@@ -45,12 +50,16 @@ fn start_with(dir: &std::path::Path, args: &[&str]) -> Web {
     if !args.contains(&"--dist") {
         command.args(["--dist", "does-not-exist"]);
     }
+    // The MCP child takes its bearer token from this variable and the
+    // backend presents the same one. A token in the developer's shell would
+    // change what the advisory checks report, so only a test's own is used.
+    command.env_remove("PQ_MCP_TOKEN");
+    if let Some(token) = token {
+        command.env("PQ_MCP_TOKEN", token);
+    }
     let mut child = command
         .args(args)
         .env("PQ_MCP_LOG", "warn")
-        // The MCP child would take its bearer token from this variable, and
-        // the backend, which sends none, would be locked out.
-        .env_remove("PQ_MCP_TOKEN")
         .stderr(Stdio::piped())
         .spawn()
         .expect("spawn pq-web");
@@ -433,7 +442,21 @@ async fn advisory_check_cleans_up_after_itself_and_others() {
 
     // A browser that gives up half way: wherever the check was when the
     // request was dropped, its wallet goes, and the next run is not harmed.
-    for give_up_after in [20, 60, 120, 250] {
+    // The give-up times are aimed at the window in which the check's wallet
+    // exists, measured from the run above: the ABEL-001 and ABEL-004 demos
+    // run first, then ABEL-002 creates its wallet and finally deletes it.
+    let elapsed = |id: &str| {
+        advisory["reports"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == id)
+            .and_then(|r| r["elapsed_ms"].as_u64())
+            .unwrap()
+    };
+    let window_start = elapsed("canonical") + elapsed("oversize");
+    let window = elapsed("abel-002").max(10);
+    for give_up_after in (1..=4).map(|k| window_start + window * k / 5) {
         let abandoned = reqwest::Client::builder()
             .no_proxy()
             .build()
@@ -447,6 +470,22 @@ async fn advisory_check_cleans_up_after_itself_and_others() {
             // It was quicker than the timeout; nothing was abandoned.
             assert!(response.status().is_success());
         }
+    }
+    // The abandoned runs clean up after themselves, in their own task. Look
+    // before the next run: that run would sweep any leftover itself and
+    // hide a run that did not.
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        let listed = tool(&web, "pq", "wallet_list", json!({})).await;
+        if advisory_wallets(&listed).is_empty() {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "an abandoned run left its wallet behind: {:?}",
+            advisory_wallets(&listed)
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
     }
     let advisory = post(&web, "/api/advisory", json!({})).await;
     assert_eq!(advisory["all_defended"], true, "{advisory:#}");
@@ -505,7 +544,14 @@ async fn advisory_reports_listeners_bound_to_every_interface() {
         );
     }
     // The Host and Origin checks hold all the same.
-    assert!(steps[2..].iter().all(|s| s["ok"] == true), "{rpc:#}");
+    assert_eq!(steps.len(), 6, "{rpc:#}");
+    assert!(steps[2..5].iter().all(|s| s["ok"] == true), "{rpc:#}");
+    // No token, every interface: nothing stops a caller from elsewhere.
+    assert_eq!(steps[5]["ok"], false, "{rpc:#}");
+    assert!(
+        steps[5]["observed"].as_str().unwrap().contains("ANYONE"),
+        "{rpc:#}"
+    );
 
     for transport in ["http", "pq", "stdio"] {
         let info = tool(&web, transport, "pq_info", json!({})).await;
@@ -818,4 +864,37 @@ async fn sigterm_stops_pq_web_and_its_mcp_server() {
             .is_err(),
         "pq-web still answering"
     );
+}
+
+/// With `PQ_MCP_TOKEN` set, the backend presents the token (tools work) and
+/// the ABEL-003 check finds that a request without it is refused.
+#[tokio::test]
+async fn advisory_checks_the_bearer_token_when_one_is_set() {
+    let dir = tempfile::tempdir().unwrap();
+    let web = start_with_token(dir.path(), &[], Some("test-token-31337"));
+    let info = tool(&web, "http", "pq_info", json!({})).await;
+    assert_eq!(
+        info["result"]["structuredContent"]["server"]["name"], "pq-mcp",
+        "{info:#}"
+    );
+    let advisory = post(&web, "/api/advisory", json!({})).await;
+    let rpc = advisory["reports"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == "abel-003")
+        .unwrap();
+    assert_eq!(rpc["defended"], true, "{rpc:#}");
+    let last = rpc["steps"].as_array().unwrap().last().unwrap();
+    assert!(
+        last["observed"]
+            .as_str()
+            .unwrap()
+            .contains("refused with 401"),
+        "{rpc:#}"
+    );
+    assert!(rpc["lesson"]
+        .as_str()
+        .unwrap()
+        .contains("without the bearer token"));
 }

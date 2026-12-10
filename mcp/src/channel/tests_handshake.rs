@@ -4,8 +4,8 @@
 use super::{
     accept, connect,
     handshake::{
-        client_finish, server_respond, transcript_hash, verify_client_finish, ClientHandshake,
-        ClientHello, ServerHello, SERVER_SIG_LABEL,
+        client_finish, derive_keys, server_respond, transcript_hash, verify_client_finish,
+        ClientHandshake, ClientHello, ServerHello, SERVER_SIG_LABEL,
     },
     identity::{Identity, ED25519_SIG_LEN, HYBRID_PK_LEN, SEED_LEN},
     ChannelConfig, ChannelError, ClientPolicy, ServerPin, MLKEM_PK_LEN, SUITE_X25519_MLKEM768,
@@ -385,4 +385,34 @@ async fn allowlist_fingerprint_matches_in_any_case() {
             Err(ChannelError::Unauthorized(_))
         ));
     }
+}
+
+/// The hybrid property of the key schedule: both traffic keys depend on
+/// BOTH shared secrets. An attacker who learns one of them (X25519 by Shor,
+/// or ML-KEM by a lattice break) and not the other gets different keys from
+/// every guess of the missing one. Nonces and transcript also enter, and
+/// the two directions never share a key.
+#[test]
+fn keys_depend_on_both_shared_secrets() {
+    let (pq, x) = ([1u8; 32], [2u8; 32]);
+    let (cn, sn, th) = ([3u8; 32], [4u8; 32], [5u8; 32]);
+    let base = derive_keys(&pq, &x, &cn, &sn, th);
+    assert_ne!(*base.c2s, *base.s2c);
+    let variants = [
+        ("ML-KEM secret", derive_keys(&[9u8; 32], &x, &cn, &sn, th)),
+        ("X25519 secret", derive_keys(&pq, &[9u8; 32], &cn, &sn, th)),
+        ("client nonce", derive_keys(&pq, &x, &[9u8; 32], &sn, th)),
+        ("server nonce", derive_keys(&pq, &x, &cn, &[9u8; 32], th)),
+        ("transcript", derive_keys(&pq, &x, &cn, &sn, [9u8; 32])),
+        // The two secrets are not interchangeable either.
+        ("swapped secrets", derive_keys(&x, &pq, &cn, &sn, th)),
+    ];
+    for (what, keys) in variants {
+        assert_ne!(*keys.c2s, *base.c2s, "{what}");
+        assert_ne!(*keys.s2c, *base.s2c, "{what}");
+    }
+    // Deterministic: the same inputs give the same keys on both sides.
+    let again = derive_keys(&pq, &x, &cn, &sn, th);
+    assert_eq!(*again.c2s, *base.c2s);
+    assert_eq!(*again.s2c, *base.s2c);
 }

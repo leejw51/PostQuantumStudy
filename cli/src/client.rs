@@ -21,6 +21,8 @@ use tokio::{
 
 pub const PROTOCOL_VERSION: &str = "2025-11-25";
 const TIMEOUT: Duration = Duration::from_secs(60);
+/// Longest a post-quantum handshake may take once TCP is connected.
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// Responses nobody is waiting for that are kept (see `McpClient::unclaimed`).
 const MAX_UNCLAIMED: usize = 64;
 /// Complete messages the reader task may hold before the server has to wait.
@@ -333,10 +335,20 @@ impl McpClient {
                         .await
                         .map_err(|_| transport(format!("connect {addr}: timed out")))?
                         .map_err(|e| transport(format!("connect {addr}: {e}")))?;
-                let (reader, writer, key) =
-                    channel::connect(stream, &pin, identity.as_ref(), ChannelConfig::default())
-                        .await
-                        .map_err(|e| transport(format!("post-quantum handshake failed: {e}")))?;
+                // A listener that accepts and then says nothing (a wrong
+                // port, a stuck server) must not hang the client for ever.
+                let (reader, writer, key) = tokio::time::timeout(
+                    HANDSHAKE_TIMEOUT,
+                    channel::connect(stream, &pin, identity.as_ref(), ChannelConfig::default()),
+                )
+                .await
+                .map_err(|_| {
+                    transport(format!(
+                        "post-quantum handshake with {addr} timed out after {} s",
+                        HANDSHAKE_TIMEOUT.as_secs()
+                    ))
+                })?
+                .map_err(|e| transport(format!("post-quantum handshake failed: {e}")))?;
                 server_key = Some(key);
                 (
                     Transport::Pq {

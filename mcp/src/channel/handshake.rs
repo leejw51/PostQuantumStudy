@@ -138,7 +138,7 @@ pub struct SessionKeys {
 /// Both shared secrets are key material, so the output is secret while either
 /// X25519 or ML-KEM holds. The transcript in `info` ties the keys to the
 /// exact hellos: a modified negotiation yields different keys.
-fn derive_keys(
+pub(super) fn derive_keys(
     ss_pq: &[u8],
     ss_x: &[u8],
     client_nonce: &[u8; NONCE_LEN],

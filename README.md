@@ -160,6 +160,7 @@ Client against a running server over the post-quantum channel:
 pq-mcp serve                      # prints: pq listening on ADDR fingerprint HEX
 pq-cli -t pq --addr 127.0.0.1:8788 --server-key HEX demo
 pq-cli -t pq --addr 127.0.0.1:8788 --server-key HEX crack --live
+pq-cli -t pq --addr 127.0.0.1:8788 --server-key HEX --auth crack --live   # server with --allow-client
 pq-cli -t http --url http://127.0.0.1:8787/mcp tools
 pq-cli call sign_message wallet=alice message=hi      # stdio, spawns pq-mcp
 ```
@@ -311,16 +312,20 @@ console. Each demo plays the attacker against the real code:
 | mitm | A2, A8 | wrong key, wrong signer, or edited hello is refused |
 | replay | A7 | resent frame closes the session |
 | tamper | A4 | one flipped bit closes the session |
-| reorder | A7 | swapped frames close the session |
+| reorder | A7 | frames delivered out of order close the session |
 | oversize | none of A1 to A10: availability | a frame announced as 4 GiB, one byte over 1 MiB, or shorter than its tag closes the session before any allocation (ABEL-004) |
 | canonical | A8, A10 | second encodings of one value (ML-KEM coefficient + q, X25519 high bit or 9 + p, repeated or unsorted suites, trailing byte) are refused |
 | classical | A1, A10 | explained only: no quantum computer was used |
 
-A green result is not vacuous: tests run `downgrade` against a stand-in that
-answers any hello, and `replay`, `tamper` and `reorder` against a stand-in
-that completes the handshake and then checks nothing, and each must report
-NOT DEFENDED. A demo that runs fewer steps than designed is not defended
-either. `mitm`, `canonical` and `oversize` have no such stand-in.
+A green result is not vacuous. Each demo has a control step in which the
+server must answer a genuine message, so a server that simply drops the attacker (for
+example one with `--allow-client`, unless you pass `--auth`) is reported as
+NOT DEFENDED, not as a defence. Tests run `downgrade` against a stand-in
+that answers any hello and against one that closes every connection, and
+`replay`, `tamper` and `reorder` against a stand-in that completes the
+handshake and then checks nothing and against an allowlisted server; each
+must report NOT DEFENDED. A demo that runs fewer steps than designed is not
+defended either. `mitm`, `canonical` and `oversize` have no such stand-in.
 
 ## 10. Best use case
 
@@ -432,7 +437,7 @@ server has no use for), and OAuth; HTTP has an optional static bearer token.
 | Standard algorithms from maintained crates? | ML-KEM-768/1024 (`ml-kem` 0.3), ML-DSA-65/87 (`ml-dsa` 0.1), X25519, Ed25519, ChaCha20-Poly1305, SHA-3, HKDF: all RustCrypto or dalek crates. Nothing hand-written. The two lattice crates are young and have had no independent audit that we know of. | `mcp/Cargo.toml` |
 | Secret keys out of logs and tool output? | Yes. Only `wallet_export_mnemonic` with `confirm=true` returns a secret. `Debug` on a stored wallet prints `<redacted>`. The MCP library is held at log level info, because below that it logs whole messages. | `mcp/tests/secrets.rs` (trace logging requested, every tool output and the log searched), store unit tests, the ABEL-002 check in the web console |
 | Keys wiped from memory after use? | Yes, as far as the language allows: session keys, shared secrets, seeds, mnemonics and file buffers are `Zeroizing`; key types wipe themselves on drop. Not covered: copies the allocator, the JSON layer or the OS made, and an exported mnemonic once it is in a reply. | `handshake.rs`, `record.rs`, `identity.rs`, `wallet.rs`, `envelope.rs`, `store.rs` |
-| Tests and README? | 152 workspace tests, 9 frontend tests, a 47-point MCP self-test, a 76-check browser test of the web console. Known-answer vectors pin the wallet and envelope derivations. This file. | `make check`, `make web-autotest` |
+| Tests and README? | 170 workspace tests, 9 frontend tests, a 47-point MCP self-test, an 82-check browser test of the web console. Known-answer vectors pin the wallet and envelope derivations. This file. | `make check`, `make web-autotest` |
 
 ## 16. Limitations
 
