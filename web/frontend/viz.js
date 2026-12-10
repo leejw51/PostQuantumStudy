@@ -55,7 +55,7 @@ function enter(elements, { y = 14, stagger = 0.05, duration = 0.7 } = {}) {
     const delay = Math.min(i, 8) * stagger;
     m.animate(
       el,
-      { opacity: [0, 1], transform: [`translateY(${y}px)`, "translateY(0px)"] },
+      { opacity: [0, 1], transform: [`translateY(${y}px) scale(.985)`, "translateY(0px) scale(1)"] },
       { duration, delay, ease: expoInOut },
     );
     // Whatever happens to the animation, the content must end up visible.
@@ -299,5 +299,141 @@ async function play(report, onStep) {
   }
 }
 
-window.pqViz = { init, play, enter, expoInOut, state };
+// ---------------------------------------------------------------- chrome --
+// Motion for the page itself. All of it uses the same expo in/out curve.
+
+/** Copy text; works on plain-HTTP pages too, where navigator.clipboard is absent. */
+async function copy(text) {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch (_) { /* fall through to the older way */ }
+  try {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0";
+    document.body.append(area);
+    area.select();
+    const ok = document.execCommand("copy");
+    area.remove();
+    return ok;
+  } catch (_) {
+    return false;
+  }
+}
+
+/** Slide the highlight pill to the active nav item. */
+function moveIndicator(animate = true) {
+  const pill = document.querySelector(".navs .ind");
+  const active = document.querySelector(".navs button.active");
+  if (!pill || !active || getComputedStyle(pill).display === "none") return;
+  const to = active.offsetTop;
+  const from = pill._y ?? to;
+  pill._y = to;
+  pill.style.opacity = "1";
+  pill._run = (pill._run || 0) + 1;
+  const run = pill._run;
+  if (!animate || from === to) {
+    pill.style.transform = `translateY(${to}px)`;
+    return;
+  }
+  tween(0.55, (t) => {
+    if (pill._run !== run) return;
+    // a little stretch in the middle of the travel
+    const stretch = 1 + Math.sin(Math.PI * t) * 0.25;
+    pill.style.transform = `translateY(${from + (to - from) * t}px) scaleY(${stretch})`;
+  });
+}
+
+/** Count numbers up from zero when they come into view. */
+function countUp(root = document) {
+  for (const el of root.querySelectorAll("[data-count]")) {
+    const target = Number(el.dataset.count);
+    if (!Number.isFinite(target)) continue;
+    tween(1.1, (t) => { el.textContent = String(Math.round(target * t)); });
+  }
+}
+
+/** A slow field of lattice points behind the page. */
+function ambient(canvas) {
+  if (!canvas || reduced()) return "none";
+  let renderer;
+  try {
+    renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: true, powerPreference: "low-power" });
+  } catch (_) {
+    return "none";
+  }
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 100);
+  camera.position.set(0, 0, 16);
+  // A cubic lattice of points: the picture of the hard problem underneath.
+  const n = 9, gap = 2.2, positions = [];
+  for (let x = 0; x < n; x++) for (let y = 0; y < n; y++) for (let z = 0; z < n; z++) {
+    positions.push((x - (n - 1) / 2) * gap, (y - (n - 1) / 2) * gap, (z - (n - 1) / 2) * gap);
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  const points = new THREE.Points(geometry, new THREE.PointsMaterial({ color: 0x5eead4, size: 0.055, transparent: true, opacity: 0.55 }));
+  const group = new THREE.Group();
+  group.add(points);
+  scene.add(group);
+  const size = () => {
+    const w = window.innerWidth, h = window.innerHeight;
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+  };
+  size();
+  window.addEventListener("resize", size);
+  // Each page change eases the lattice to a new attitude.
+  let from = { x: 0.3, y: 0.4, z: 16 }, to = { ...from }, at = 1;
+  const turn = () => {
+    from = { x: group.rotation.x, y: group.rotation.y, z: camera.position.z };
+    to = { x: from.x + (Math.random() - 0.5) * 1.2, y: from.y + 0.9 + Math.random() * 0.6, z: 13 + Math.random() * 5 };
+    at = 0;
+    tween(1.6, (t) => { at = t; });
+  };
+  let last = performance.now();
+  const frame = (now) => {
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    if (at < 1) {
+      group.rotation.x = lerp(from.x, to.x, at);
+      group.rotation.y = lerp(from.y, to.y, at);
+      camera.position.z = lerp(from.z, to.z, at);
+    } else {
+      group.rotation.y += dt * 0.03;
+      group.rotation.x += dt * 0.012;
+    }
+    if (!document.hidden) renderer.render(scene, camera);
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+  state.ambientTurn = turn;
+  return "webgl";
+}
+
+function chrome() {
+  state.ambient = ambient(document.getElementById("ambient"));
+  moveIndicator(false);
+  countUp();
+  // Follow page changes made by the Rust side (it toggles `active`).
+  const navs = document.querySelector(".navs");
+  if (navs) {
+    new MutationObserver(() => {
+      moveIndicator(true);
+      if (state.ambientTurn) state.ambientTurn();
+      const page = document.querySelector(".page.active");
+      if (page) countUp(page);
+    }).observe(navs, { attributes: true, attributeFilter: ["class"], subtree: true });
+  }
+  window.addEventListener("resize", () => moveIndicator(false));
+}
+
+window.pqViz = { init, play, enter, expoInOut, copy, state };
+chrome();
 window.dispatchEvent(new Event("pqviz-ready"));

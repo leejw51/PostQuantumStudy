@@ -22,6 +22,8 @@ thread_local! {
     static LANG: Cell<usize> = const { Cell::new(0) };
     /// Reports of the last demo run, for replaying a step in the 3D view.
     static REPORTS: RefCell<Vec<Value>> = const { RefCell::new(Vec::new()) };
+    /// The wallets last listed by the server.
+    static WALLETS: RefCell<Vec<Value>> = const { RefCell::new(Vec::new()) };
 }
 
 const LANG_KEY: &str = "pq-web.lang";
@@ -149,6 +151,22 @@ async fn fetch_json(path: &str, body: Option<&Value>) -> Result<Value, String> {
         .as_string()
         .unwrap_or_default();
     serde_json::from_str(&text).map_err(|_| format!("HTTP {}: {text}", response.status()))
+}
+
+/// GET a file of this site as text.
+async fn fetch_text(path: &str) -> Result<String, String> {
+    let js = |e: JsValue| format!("{e:?}");
+    let window = web_sys::window().ok_or("no window")?;
+    let response: Response = JsFuture::from(window.fetch_with_str(path))
+        .await
+        .map_err(js)?
+        .dyn_into()
+        .map_err(js)?;
+    Ok(JsFuture::from(response.text().map_err(js)?)
+        .await
+        .map_err(js)?
+        .as_string()
+        .unwrap_or_default())
 }
 
 fn transport() -> String {
@@ -446,7 +464,41 @@ fn show_page(name: &str) {
     if name == "crack" {
         viz_init();
     }
+    if name == "arch" {
+        load_architecture();
+    }
     animate_in(&format!("#page-{name} > *"));
+}
+
+/// Point the architecture frame at the document, in the current language.
+fn load_architecture() {
+    let src = format!("architecture.html#{}", i18n::LANGS[LANG.get()].0);
+    let frame = el("arch-frame");
+    if frame.get_attribute("src").as_deref() != Some(&src) {
+        let _ = frame.set_attribute("src", &src);
+    }
+}
+
+/// Copy the text of element `id`; the button that asked says so for a moment.
+async fn copy(id: &str) {
+    let text = el(id).text_content().unwrap_or_default();
+    let copied = match viz_call("copy", &[JsValue::from_str(&text)]) {
+        Some(value) => match value.dyn_into::<js_sys::Promise>() {
+            Ok(promise) => {
+                JsFuture::from(promise).await.ok().and_then(|v| v.as_bool()) == Some(true)
+            }
+            Err(_) => false,
+        },
+        None => false,
+    };
+    let selector = format!("[data-action=copy][data-arg='{id}']");
+    if let Ok(Some(button)) = document().query_selector(&selector) {
+        button.set_text_content(Some(t(if copied { "copied" } else { "copy.fail" })));
+        let _ = button.class_list().toggle_with_force("done", copied);
+        let _ = sleep(1600).await;
+        button.set_text_content(Some(t("copy")));
+        let _ = button.class_list().remove_1("done");
+    }
 }
 
 fn update_protection() {
@@ -494,6 +546,25 @@ async fn load_status() {
                 ),
             );
             set_text("data-dir", &tf("w.in", &[s(&st["data_dir"])]));
+            // The connect command uses the host this page was opened with,
+            // so it is right from another machine too.
+            let port = s(&tr["http"]["target"])
+                .trim_start_matches("http://")
+                .split('/')
+                .next()
+                .and_then(|authority| authority.rsplit(':').next())
+                .unwrap_or("8787")
+                .to_string();
+            let host = web_sys::window()
+                .and_then(|w| w.location().hostname().ok())
+                .filter(|h| !h.is_empty())
+                .unwrap_or_else(|| "127.0.0.1".into());
+            let name = st["claude_code"]["name"].as_str().unwrap_or("pqmcp-web");
+            set_text(
+                "connect-cmd",
+                &format!("claude mcp add --transport http {name} http://{host}:{port}/mcp"),
+            );
+            set_text("connect-remove", &format!("claude mcp remove {name}"));
         }
         Err(e) => set_text("status", &e),
     }
@@ -505,25 +576,29 @@ async fn refresh_wallets(select: Option<&str>) -> Result<usize, String> {
     let wallets = listed["wallets"].as_array().cloned().unwrap_or_default();
     let previous = select.map(str::to_string).unwrap_or_else(|| val("wallet"));
     let mut rows = format!(
-        "<div class=table-scroll><table><tr><th>{}</th><th>{}</th><th>{}</th><th></th></tr>",
+        "<div class=table-scroll><table><tr><th>{}</th><th>{}</th><th>{}</th><th>{}</th><th></th></tr>",
         esc(t("w.th.label")),
+        esc(t("w.th.index")),
         esc(t("w.th.address")),
         esc(t("w.th.created"))
     );
     let mut options = String::new();
     for w in &wallets {
         let (label, address) = (esc(s(&w["label"])), esc(s(&w["address"])));
+        let index = w["index"].as_u64().unwrap_or(0);
         rows += &format!(
-            "<tr><td>{label}</td><td class=mono>{address}</td><td>{}</td><td>\
+            "<tr><td>{label}</td><td><span class=idx>{index}</span></td><td class=mono>{address}</td><td>{}</td><td>\
              <button class='btn small' data-action='wallet-select' data-arg='{address}'>{}</button>\
+             <button class='btn small' data-action='wallet-derive' data-arg='{address}'>{}</button>\
              <button class='btn small' data-action='wallet-export' data-arg='{address}'>{}</button>\
              <button class='btn small danger' data-action='wallet-delete' data-arg='{address}'>{}</button></td></tr>",
             esc(s(&w["created_at"])),
             esc(t("w.use")),
+            esc(t("w.derive")),
             esc(t("w.export")),
             esc(t("w.delete"))
         );
-        options += &format!("<option value='{address}'>{label} · {address}</option>");
+        options += &format!("<option value='{address}'>{label} · #{index} · {address}</option>");
     }
     rows += "</table></div>";
     if wallets.is_empty() {
@@ -535,7 +610,9 @@ async fn refresh_wallets(select: Option<&str>) -> Result<usize, String> {
     if wallets.iter().any(|w| s(&w["address"]) == previous) {
         set_val("wallet", &previous);
     }
-    Ok(wallets.len())
+    let count = wallets.len();
+    WALLETS.set(wallets);
+    Ok(count)
 }
 
 fn need_wallet() -> Result<String, String> {
@@ -650,10 +727,59 @@ async fn seal() -> Result<String, String> {
     ))
 }
 
+/// Another wallet of the selected wallet's mnemonic, by index; created on
+/// the server if it does not exist yet. Returns (address, label).
+async fn sibling_wallet(index: u64) -> Result<(String, String), String> {
+    let selected = need_wallet()?;
+    let find = |selected: &str| {
+        WALLETS.with_borrow(|all| {
+            let family = all
+                .iter()
+                .find(|w| s(&w["address"]) == selected)
+                .map(|w| s(&w["family"]).to_string())?;
+            all.iter()
+                .find(|w| s(&w["family"]) == family && w["index"].as_u64() == Some(index))
+                .map(|w| (s(&w["address"]).to_string(), s(&w["label"]).to_string()))
+        })
+    };
+    if let Some(found) = find(&selected) {
+        return Ok(found);
+    }
+    let made = tool("wallet_create", json!({ "from": selected, "index": index })).await?;
+    refresh_wallets(Some(&selected)).await?;
+    Ok((
+        s(&made["address"]).to_string(),
+        s(&made["label"]).to_string(),
+    ))
+}
+
+/// Make the second wallet (index 1) the recipient of the envelope test.
+async fn use_second_wallet() -> Result<String, String> {
+    let (address, label) = sibling_wallet(1).await?;
+    set_val("e-recipient", &address);
+    Ok(tf("e.second.done", &[&format!("{label} · {address}"), "1"]))
+}
+
 async fn open() -> Result<String, String> {
+    // Open with the recipient's key when the recipient is one of our wallets
+    // (by address or label); otherwise with the selected wallet.
+    let recipient = val("e-recipient");
+    let recipient = recipient.trim();
+    let ours = WALLETS.with_borrow(|all| {
+        all.iter()
+            .find(|w| {
+                !recipient.is_empty()
+                    && (s(&w["address"]) == recipient || s(&w["label"]) == recipient)
+            })
+            .map(|w| s(&w["address"]).to_string())
+    });
+    let wallet = match ours {
+        Some(address) => address,
+        None => need_wallet()?,
+    };
     let opened = tool(
         "envelope_open",
-        json!({ "wallet": need_wallet()?, "context": val("e-context"), "envelope": val("e-envelope") }),
+        json!({ "wallet": wallet, "context": val("e-context"), "envelope": val("e-envelope") }),
     )
     .await?;
     Ok(tf("e.opened", &[s(&opened["plaintext"])]))
@@ -960,7 +1086,7 @@ async fn handle(action: String, arg: String) {
     match action.as_str() {
         "nav" => {
             show_page(&arg);
-            if arg == "wallets" {
+            if arg == "wallets" || arg == "envelope" {
                 let _ = refresh_wallets(None).await;
             }
         }
@@ -1035,6 +1161,23 @@ async fn handle(action: String, arg: String) {
             }
         }
         "seal" => report!("envelope-msg", seal()),
+        "seal-second" => report!("envelope-msg", use_second_wallet()),
+        "copy" => copy(&arg).await,
+        "wallet-derive" => match tool("wallet_create", json!({ "from": arg })).await {
+            Ok(w) => {
+                let address = s(&w["address"]).to_string();
+                let _ = refresh_wallets(Some(&address)).await;
+                result(
+                    "wallet-msg",
+                    true,
+                    &tf(
+                        "w.derived",
+                        &[s(&w["label"]), &address, &w["index"].to_string()],
+                    ),
+                );
+            }
+            Err(e) => result("wallet-msg", false, &e),
+        },
         "open" => report!("envelope-msg", open()),
         "crack" => match crack(&arg).await {
             Ok((ok, summary)) => result("crack-summary", ok, &summary),
@@ -1237,6 +1380,49 @@ async fn autotest() {
             text("envelope-msg"),
         );
 
+        // One mnemonic, many wallets: the envelope test uses the second
+        // wallet (index 1) and opens with that wallet's key.
+        handle("seal-second".into(), String::new()).await;
+        let second = val("e-recipient");
+        let is_index_1 = WALLETS.with_borrow(|all| {
+            all.iter()
+                .any(|w| s(&w["address"]) == second && w["index"].as_u64() == Some(1))
+        });
+        handle("seal".into(), String::new()).await;
+        handle("open".into(), String::new()).await;
+        check(
+            &format!("{t}: envelope to the second wallet (index 1)"),
+            is_index_1
+                && second != address
+                && passed("envelope-msg")
+                && text("envelope-msg").contains("my secret room key"),
+            format!("recipient {second}; {}", text("envelope-msg")),
+        );
+        // The first wallet's key must not open it.
+        set_val("e-recipient", "");
+        handle("open".into(), String::new()).await;
+        check(
+            &format!("{t}: the first wallet cannot open it"),
+            !passed("envelope-msg"),
+            text("envelope-msg"),
+        );
+        // "Next wallet" on the first wallet gives index 2 (0 and 1 exist).
+        handle("wallet-derive".into(), address.clone()).await;
+        let third = val("wallet");
+        let has_index_2 = WALLETS.with_borrow(|all| {
+            all.iter()
+                .any(|w| s(&w["address"]) == third && w["index"].as_u64() == Some(2))
+        });
+        check(
+            &format!("{t}: next wallet of the same mnemonic"),
+            passed("wallet-msg") && has_index_2,
+            text("wallet-msg"),
+        );
+        for extra in [second, third] {
+            handle("wallet-delete".into(), extra).await;
+        }
+        set_val("wallet", &address);
+
         handle("usecase".into(), String::new()).await;
         let bad = count("#usecase-steps > li.bad");
         check(
@@ -1376,6 +1562,40 @@ async fn autotest() {
         format!("{faded} element(s) left faded"),
     );
 
+    // Claude Code recipe and the architecture document.
+    handle("nav".into(), "connect".into()).await;
+    let command = text("connect-cmd");
+    check(
+        "connect: copy-and-paste command for Claude Code",
+        command.starts_with("claude mcp add --transport http pqmcp-web http://")
+            && command.ends_with("/mcp")
+            && count("#page-connect .cmd.say code:empty") == 0,
+        command.clone(),
+    );
+    handle("copy".into(), "connect-cmd".into()).await;
+    check(
+        "connect: copy button answers",
+        text("connect-cmd") == command
+            && document()
+                .query_selector("[data-action=copy][data-arg='connect-cmd']")
+                .ok()
+                .flatten()
+                .and_then(|b| b.text_content())
+                .as_deref()
+                == Some(t("copy")),
+        "label restored after copying".into(),
+    );
+    handle("nav".into(), "arch".into()).await;
+    let src = el("arch-frame").get_attribute("src").unwrap_or_default();
+    let served = fetch_text("architecture.html").await.unwrap_or_default();
+    check(
+        "architecture document is served and framed",
+        src == "architecture.html#en"
+            && served.contains("id=\"arch\"")
+            && served.contains("id=\"seq\""),
+        format!("{src}, {} bytes", served.len()),
+    );
+
     handle("list".into(), "tools/list".into()).await;
     check(
         "inspector: tools/list",
@@ -1472,6 +1692,9 @@ fn main() {
         let chosen = val("lang");
         if let Some(index) = i18n::LANGS.iter().position(|(code, _)| *code == chosen) {
             set_language(index, true);
+            if el("page-arch").class_list().contains("active") {
+                load_architecture();
+            }
             spawn_local(async {
                 load_status().await;
                 let _ = refresh_wallets(None).await;
