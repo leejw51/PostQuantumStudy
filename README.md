@@ -8,6 +8,8 @@ assumptions.
 Study project. Not audited. See [SECURITY.md](SECURITY.md) for what it does and
 does not protect.
 
+**Contents:** 1. [Quick start](#1-quick-start) · 2. [Install MCP](#2-install-mcp) · 3. [Project layout](#3-project-layout) · 4. [Commands](#4-commands) · 5. [Start, stop, and testing from another machine](#5-start-stop-and-testing-from-another-machine) · 6. [Web console](#6-web-console) · 7. [Wallet index](#7-wallet-index) · 8. [Chat](#8-chat) · 9. [Crack the assumptions](#9-crack-the-assumptions) · 10. [Best use case](#10-best-use-case) · 11. [Handshake](#11-handshake) · 12. [Design choices](#12-design-choices) · 13. [One full run](#13-one-full-run) · 14. [MCP coverage](#14-mcp-coverage) · 15. [Checklist](#15-checklist) · 16. [Limitations](#16-limitations)
+
 ## 1. Quick start
 
 **1. Start**
@@ -101,6 +103,8 @@ Claude Code reaches the installed server over a local pipe, which is
 plaintext. What Claude reads from a tool goes to the model provider, so do
 not ask it to export a mnemonic you care about.
 
+## 3. Project layout
+
 | Folder | What | Binary |
 |---|---|---|
 | `mcp/` | MCP server, hybrid channel, wallet, attack demos | `pq-mcp` |
@@ -111,28 +115,20 @@ not ask it to export a mnemonic you care about.
 Wallets and identities are stored in `~/.postquantumstudy` (override with
 `--data-dir` or `$PQSTUDY_HOME`).
 
-## Checklist
-
-| Question | Answer | Where it is checked |
-|---|---|---|
-| Standard algorithms from maintained crates? | ML-KEM-768/1024 (`ml-kem` 0.3), ML-DSA-65/87 (`ml-dsa` 0.1), X25519, Ed25519, ChaCha20-Poly1305, SHA-3, HKDF: all RustCrypto or dalek crates. Nothing hand-written. The two lattice crates are young and have had no independent audit that we know of. | `mcp/Cargo.toml` |
-| Secret keys out of logs and tool output? | Yes. Only `wallet_export_mnemonic` with `confirm=true` returns a secret. `Debug` on a stored wallet prints `<redacted>`. The MCP library is held at log level info, because below that it logs whole messages. | `mcp/tests/secrets.rs` (trace logging requested, every tool output and the log searched), store unit tests, the ABEL-002 check in the web console |
-| Keys wiped from memory after use? | Yes, as far as the language allows: session keys, shared secrets, seeds, mnemonics and file buffers are `Zeroizing`; key types wipe themselves on drop. Not covered: copies the allocator, the JSON layer or the OS made, and an exported mnemonic once it is in a reply. | `handshake.rs`, `record.rs`, `identity.rs`, `wallet.rs`, `envelope.rs`, `store.rs` |
-| Tests and README? | 91 workspace tests, 7 frontend tests, a 47-point MCP self-test, a browser test of the web console. This file. | `make check`, `make web-autotest` |
-
-## Run
+## 4. Commands
 
 ```sh
 make check          # fmt, clippy -D warnings, all tests
 make demo           # one full run over stdio
 make crack          # attack demos
 make selftest       # 47-point MCP conformance checklist
-make serve          # HTTP on 127.0.0.1:8787/mcp, PQ channel on 127.0.0.1:8788
 make start          # MCP server + web backend in the background (needs trunk)
 make stop           # stop everything make start started
 make status         # is it running?
-make mcp            # the MCP server (same as make serve)
-make cli            # chat with a model that calls the MCP tools (see "Chat")
+make mcp            # the MCP server alone: HTTP on :8787/mcp, PQ channel on :8788
+make install        # install pqmcp into Claude Code (section 2)
+make uninstall      # remove it again
+make cli            # chat with a model that calls the MCP tools (section 8)
 make web-autotest   # drive the real page in headless Chrome
 make assets         # regenerate the page's images (needs XAI_API_KEY)
 ```
@@ -147,10 +143,177 @@ pq-cli -t http --url http://127.0.0.1:8787/mcp tools
 pq-cli call sign_message wallet=alice message=hi      # stdio, spawns pq-mcp
 ```
 
-To use it from an MCP host, register `pq-mcp stdio` as a command, or the HTTP
-URL as a Streamable HTTP server.
+`pqmcp` and `pq-mcp` are the same program under two names. `make help` lists
+every command.
 
-## One full run
+## 5. Start, stop, and testing from another machine
+
+`make start` runs one supervised program (Python Supervisor, installed on
+first use into `.run/venv`): the Rust web backend, which runs the MCP server
+as its child. `make stop` stops both.
+
+| What | Address |
+|---|---|
+| Web console | http://127.0.0.1:8080 |
+| MCP server (HTTP) | http://127.0.0.1:8787/mcp |
+| MCP server (PQ channel) | 127.0.0.1:8788 |
+
+It listens on `0.0.0.0` so you can test from another machine, and it prints
+the same three addresses for this machine's Tailscale IP and name. The
+server checks the `Host` header against loopback and those Tailscale names,
+which stops a web page from reaching it by DNS rebinding. It is not access
+control: a client chooses its own `Host` header. **There is no login.** Anyone who can reach the ports can use every tool,
+including mnemonic export, and HTTP is plaintext (Tailscale encrypts it; an
+open network does not). Local only: `make start BIND=127.0.0.1`.
+
+The console's **Connect Claude Code** page gives the one command to paste
+(`claude mcp add --transport http pqmcp-web http://HOST:8787/mcp`) and sample
+prompts with copy buttons.
+
+## 6. Web console
+
+`make start`, then http://127.0.0.1:8080. Pages: wallets, sign and verify,
+hybrid envelope, break the assumptions, spec and docs, best use case, MCP
+inspector, self-test.
+
+- **Break the assumptions** runs each attack demo, live against the running PQ
+  listener or through the `crack_run` tool, and plays it back step by step in
+  a 3D view (client, server, attacker, the two-strand hybrid channel).
+- **ASA-2026-001 edge cases** (same page): one button tries all four findings
+  of Abelian's advisory against the running server: non-canonical encodings
+  (ABEL-001), secrets in output or logs (ABEL-002), RPC reachable without
+  being local (ABEL-003), oversized messages (ABEL-004).
+- **Spec & docs** shows, from the server's own resources: the threat model and
+  the ten-assumption table, the handshake and record layer spec with the test
+  list, the commit plan and one-day order, and the worklog.
+- **Languages:** English, Korean, Cantonese. Order of choice: `?lang=` in the
+  URL, the saved choice (`localStorage`, key `pq-web.lang`), the browser's
+  languages, then English. `zh-HK`, `zh-MO` and `yue` map to Cantonese.
+  Text the server produces (demo steps, tool output, the documents) stays
+  English. The Korean and Cantonese text was not reviewed by a native speaker.
+- **Look and feel:** a light/dark switch and a switch that puts the menu at
+  the side or along the top, both in the top bar. Both choices are saved in
+  `localStorage` (`pq-web.theme`, `pq-web.layout`), like the language.
+- **Motion:** fades and long tweens use one exponential in/out curve. Things
+  that move under the hand (the menu highlight, pages arriving, buttons being
+  pressed) use damped springs from Motion, the way a phone interface moves.
+- **Logic is Rust/WASM.** The visual layer is JavaScript: `viz.js` with
+  vendored three.js 0.187 and Motion 15 (`web/frontend/vendor`, licenses
+  included, no network requests). Motion uses one curve everywhere:
+  exponential in/out. With reduced-motion set, or without WebGL, the page
+  shows a still image and no movement.
+- **Images** in `web/frontend/assets` were generated with xAI
+  (`grok-imagine-image`); each has its prompt next to it. `make assets`
+  regenerates them.
+- Deep links: `?page=crack`, `?run=replay`, `?doc=spec:6`, `?still=1` (no motion).
+
+## 7. Wallet index
+
+One mnemonic gives many wallets. `wallet_create` with `from` (an existing
+wallet) makes the next wallet of that wallet's mnemonic: the first call gives
+the second wallet, index 1. `wallet_import` takes `index` too. Index 0 has
+the keys a mnemonic had before indexes existed; any other index hashes the
+seed with the index first (SHA3-512, own domain), so wallets do not reveal
+each other. The console's envelope test can seal to the second wallet and
+open with it.
+
+## 8. Chat
+
+`make cli` (or `pq-cli chat`) lets a model call the MCP tools. It uses the
+first key it finds in the environment:
+
+| Variable | Provider | Default model |
+|---|---|---|
+| `XAI_API_KEY` | xAI (Grok) | `grok-4.7` |
+| `ANTHROPIC_API_KEY` | Anthropic (Claude) | `claude-opus-5-5` |
+| `OPENAI_API_KEY` | OpenAI | `gpt-5.5` |
+| `MUSE_API_KEY` | Meta Model API (Muse) | `muse-spark-1.3` |
+
+```sh
+make cli                                         # interactive
+make cli ARGS="-p muse 'create a wallet and sign hello'"   # one message
+```
+
+Pick with `-p NAME` and `-m MODEL`, or `/provider` and `/model` inside the chat.
+
+What leaves the machine: your messages and every tool result go to the chosen
+provider over ordinary (classical) TLS. That hop is not post-quantum. So:
+`wallet_export_mnemonic` and `wallet_import` are never offered to the model,
+and tools marked destructive (`wallet_delete`) ask for a y/N first (`--yes`
+skips the question).
+
+Tested live with xAI and Muse. OpenAI answered 429 (account has no credits).
+Anthropic was tested only against a scripted stand-in (`cli/tests/chat.rs`),
+because no key was available.
+
+## 9. Crack the assumptions
+
+`pq-cli crack`, the `crack_run` tool, or the "Break the assumptions" page of the web
+console. Each demo plays the attacker against the real code:
+
+| Demo | Assumption | Result |
+|---|---|---|
+| downgrade | A8, A1 | hello without ML-KEM is refused |
+| mitm | A2, A8 | wrong key, wrong signer, or edited hello is refused |
+| replay | A7 | resent frame closes the session |
+| tamper | A4 | one flipped bit closes the session |
+| reorder | A7 | swapped frames close the session |
+| oversize | none of A1 to A10: availability | a frame announced as 4 GiB, one byte over 1 MiB, or shorter than its tag closes the session before any allocation (ABEL-004) |
+| canonical | A8, A10 | second encodings of one value (ML-KEM coefficient + q, X25519 high bit or 9 + p, repeated or unsorted suites, trailing byte) are refused |
+| classical | A1 | explained only: no quantum computer was used |
+
+`attacks.rs` has a test that the demos report NOT DEFENDED against a server
+with a check removed, so a green result is not vacuous.
+
+## 10. Best use case
+
+An AI agent that calls tools on a remote MCP server, where the traffic has a
+long life: (1) tool inputs and outputs recorded today must not be readable once
+X25519 falls (harvest now, decrypt later), so use the `pq` transport; (2) what
+the agent signs today ("approved transfer 42") must still be attributable in ten
+years, so sign with ML-DSA instead of ECDSA. The web console's "Best use case"
+page runs this scenario step by step.
+
+## 11. Handshake
+
+```
+Client                                             Server
+  | ClientHello: suites[0x11], x25519 pk,             |
+  |   ML-KEM-768 pk, nonce                            |
+  |-------------------------------------------------->|
+  |                                                   | encapsulate to ML-KEM pk
+  | ServerHello: x25519 pk, ML-KEM ct, nonce,         | sign transcript with
+  |   server key, Ed25519 sig || ML-DSA-65 sig        | Ed25519 AND ML-DSA-65
+  |<--------------------------------------------------|
+  | check pinned key, both signatures                 |
+  | master = HKDF-SHA3-256(ss_pq || ss_x,             |
+  |          salt = nonces, info = transcript hash)   |
+  |== ChaCha20-Poly1305 records, seq in the nonce ====|
+  | [optional] client signature in the first record   |
+  | JSON-RPC (MCP), one message per record            |
+```
+
+## 12. Design choices
+
+- **Hybrid key agreement.** The session key is derived from both the X25519 and
+  the ML-KEM secret. An attacker must break both: Shor against X25519 is not
+  enough, and neither is a future break of the newer lattice scheme.
+- **Signatures need both halves (AND).** For authentication the weaker scheme
+  decides. If either signature alone were accepted, forging the breakable one
+  would be enough, so the hybrid would be as weak as its weakest part.
+- **Transcript bound into signature and KDF.** Every hello byte is hashed,
+  signed by the server and mixed into the keys. Removing the post-quantum suite
+  or changing a key share in transit yields a bad signature or different keys.
+  There is also no classical-only suite to downgrade to.
+- **Sequence number in the nonce, never on the wire.** A replayed or reordered
+  record is decrypted with the wrong nonce, fails the tag, and closes the session.
+- **One byte encoding per value.** After Abelian's ABEL-001: decoders reject
+  non-canonical keys, suite lists and trailing bytes before anything is hashed.
+  See "Canonical encoding" in SECURITY.md.
+- **Maintained crates only** (`ml-kem`, `ml-dsa`, dalek, RustCrypto), no
+  hand-written lattice code, `#![forbid(unsafe_code)]` everywhere.
+
+## 13. One full run
 
 Handshake, `tools/list`, `tools/call`, over the post-quantum channel (unedited):
 
@@ -193,146 +356,7 @@ tampered message : valid = false (expected false)
 demo wallet deleted
 ```
 
-## Handshake
-
-```
-Client                                             Server
-  | ClientHello: suites[0x11], x25519 pk,             |
-  |   ML-KEM-768 pk, nonce                            |
-  |-------------------------------------------------->|
-  |                                                   | encapsulate to ML-KEM pk
-  | ServerHello: x25519 pk, ML-KEM ct, nonce,         | sign transcript with
-  |   server key, Ed25519 sig || ML-DSA-65 sig        | Ed25519 AND ML-DSA-65
-  |<--------------------------------------------------|
-  | check pinned key, both signatures                 |
-  | master = HKDF-SHA3-256(ss_pq || ss_x,             |
-  |          salt = nonces, info = transcript hash)   |
-  |== ChaCha20-Poly1305 records, seq in the nonce ====|
-  | [optional] client signature in the first record   |
-  | JSON-RPC (MCP), one message per record            |
-```
-
-## Design choices
-
-- **Hybrid key agreement.** The session key is derived from both the X25519 and
-  the ML-KEM secret. An attacker must break both: Shor against X25519 is not
-  enough, and neither is a future break of the newer lattice scheme.
-- **Signatures need both halves (AND).** For authentication the weaker scheme
-  decides. If either signature alone were accepted, forging the breakable one
-  would be enough, so the hybrid would be as weak as its weakest part.
-- **Transcript bound into signature and KDF.** Every hello byte is hashed,
-  signed by the server and mixed into the keys. Removing the post-quantum suite
-  or changing a key share in transit yields a bad signature or different keys.
-  There is also no classical-only suite to downgrade to.
-- **Sequence number in the nonce, never on the wire.** A replayed or reordered
-  record is decrypted with the wrong nonce, fails the tag, and closes the session.
-- **One byte encoding per value.** After Abelian's ABEL-001: decoders reject
-  non-canonical keys, suite lists and trailing bytes before anything is hashed.
-  See "Canonical encoding" in SECURITY.md.
-- **Maintained crates only** (`ml-kem`, `ml-dsa`, dalek, RustCrypto), no
-  hand-written lattice code, `#![forbid(unsafe_code)]` everywhere.
-
-## Chat
-
-`make cli` (or `pq-cli chat`) lets a model call the MCP tools. It uses the
-first key it finds in the environment:
-
-| Variable | Provider | Default model |
-|---|---|---|
-| `XAI_API_KEY` | xAI (Grok) | `grok-4.7` |
-| `ANTHROPIC_API_KEY` | Anthropic (Claude) | `claude-opus-5-5` |
-| `OPENAI_API_KEY` | OpenAI | `gpt-5.5` |
-| `MUSE_API_KEY` | Meta Model API (Muse) | `muse-spark-1.3` |
-
-```sh
-make cli                                         # interactive
-make cli ARGS="-p muse 'create a wallet and sign hello'"   # one message
-```
-
-Pick with `-p NAME` and `-m MODEL`, or `/provider` and `/model` inside the chat.
-
-What leaves the machine: your messages and every tool result go to the chosen
-provider over ordinary (classical) TLS. That hop is not post-quantum. So:
-`wallet_export_mnemonic` and `wallet_import` are never offered to the model,
-and tools marked destructive (`wallet_delete`) ask for a y/N first (`--yes`
-skips the question).
-
-Tested live with xAI and Muse. OpenAI answered 429 (account has no credits).
-Anthropic was tested only against a scripted stand-in (`cli/tests/chat.rs`),
-because no key was available.
-
-## Start, stop, and testing from another machine
-
-`make start` runs one supervised program (Python Supervisor, installed on
-first use into `.run/venv`): the Rust web backend, which runs the MCP server
-as its child. `make stop` stops both.
-
-| What | Address |
-|---|---|
-| Web console | http://127.0.0.1:8080 |
-| MCP server (HTTP) | http://127.0.0.1:8787/mcp |
-| MCP server (PQ channel) | 127.0.0.1:8788 |
-
-It listens on `0.0.0.0` so you can test from another machine, and it prints
-the same three addresses for this machine's Tailscale IP and name. The
-server checks the `Host` header against loopback and those Tailscale names,
-which stops a web page from reaching it by DNS rebinding. It is not access
-control: a client chooses its own `Host` header. **There is no login.** Anyone who can reach the ports can use every tool,
-including mnemonic export, and HTTP is plaintext (Tailscale encrypts it; an
-open network does not). Local only: `make start BIND=127.0.0.1`.
-
-The console's **Connect Claude Code** page gives the one command to paste
-(`claude mcp add --transport http pqmcp-web http://HOST:8787/mcp`) and sample
-prompts with copy buttons.
-
-## Wallet index
-
-One mnemonic gives many wallets. `wallet_create` with `from` (an existing
-wallet) makes the next wallet of that wallet's mnemonic: the first call gives
-the second wallet, index 1. `wallet_import` takes `index` too. Index 0 has
-the keys a mnemonic had before indexes existed; any other index hashes the
-seed with the index first (SHA3-512, own domain), so wallets do not reveal
-each other. The console's envelope test can seal to the second wallet and
-open with it.
-
-## Web console
-
-`make start`, then http://127.0.0.1:8080. Pages: wallets, sign and verify,
-hybrid envelope, break the assumptions, spec and docs, best use case, MCP
-inspector, self-test.
-
-- **Break the assumptions** runs each attack demo, live against the running PQ
-  listener or through the `crack_run` tool, and plays it back step by step in
-  a 3D view (client, server, attacker, the two-strand hybrid channel).
-- **ASA-2026-001 edge cases** (same page): one button tries all four findings
-  of Abelian's advisory against the running server: non-canonical encodings
-  (ABEL-001), secrets in output or logs (ABEL-002), RPC reachable without
-  being local (ABEL-003), oversized messages (ABEL-004).
-- **Spec & docs** shows, from the server's own resources: the threat model and
-  the ten-assumption table, the handshake and record layer spec with the test
-  list, the commit plan and one-day order, and the worklog.
-- **Languages:** English, Korean, Cantonese. Order of choice: `?lang=` in the
-  URL, the saved choice (`localStorage`, key `pq-web.lang`), the browser's
-  languages, then English. `zh-HK`, `zh-MO` and `yue` map to Cantonese.
-  Text the server produces (demo steps, tool output, the documents) stays
-  English. The Korean and Cantonese text was not reviewed by a native speaker.
-- **Look and feel:** a light/dark switch and a switch that puts the menu at
-  the side or along the top, both in the top bar. Both choices are saved in
-  `localStorage` (`pq-web.theme`, `pq-web.layout`), like the language.
-- **Motion:** fades and long tweens use one exponential in/out curve. Things
-  that move under the hand (the menu highlight, pages arriving, buttons being
-  pressed) use damped springs from Motion, the way a phone interface moves.
-- **Logic is Rust/WASM.** The visual layer is JavaScript: `viz.js` with
-  vendored three.js 0.187 and Motion 15 (`web/frontend/vendor`, licenses
-  included, no network requests). Motion uses one curve everywhere:
-  exponential in/out. With reduced-motion set, or without WebGL, the page
-  shows a still image and no movement.
-- **Images** in `web/frontend/assets` were generated with xAI
-  (`grok-imagine-image`); each has its prompt next to it. `make assets`
-  regenerates them.
-- Deep links: `?page=crack`, `?run=replay`, `?doc=spec:6`, `?still=1` (no motion).
-
-## MCP coverage
+## 14. MCP coverage
 
 Built on the official Rust SDK (`rmcp`). Transports: stdio, Streamable HTTP
 (sessions and the stateless 2026-07-28 mode), and the PQ channel. Features:
@@ -341,35 +365,16 @@ subscriptions, prompts, completion, logging, progress, pagination, ping.
 Not implemented: sampling, elicitation, roots (server-to-client requests this
 server has no use for), and OAuth; HTTP has an optional static bearer token.
 
-## Crack the assumptions
+## 15. Checklist
 
-`pq-cli crack`, the `crack_run` tool, or the "Break the assumptions" page of the web
-console. Each demo plays the attacker against the real code:
-
-| Demo | Assumption | Result |
+| Question | Answer | Where it is checked |
 |---|---|---|
-| downgrade | A8, A1 | hello without ML-KEM is refused |
-| mitm | A2, A8 | wrong key, wrong signer, or edited hello is refused |
-| replay | A7 | resent frame closes the session |
-| tamper | A4 | one flipped bit closes the session |
-| reorder | A7 | swapped frames close the session |
-| oversize | none of A1 to A10: availability | a frame announced as 4 GiB, one byte over 1 MiB, or shorter than its tag closes the session before any allocation (ABEL-004) |
-| canonical | A8, A10 | second encodings of one value (ML-KEM coefficient + q, X25519 high bit or 9 + p, repeated or unsorted suites, trailing byte) are refused |
-| classical | A1 | explained only: no quantum computer was used |
+| Standard algorithms from maintained crates? | ML-KEM-768/1024 (`ml-kem` 0.3), ML-DSA-65/87 (`ml-dsa` 0.1), X25519, Ed25519, ChaCha20-Poly1305, SHA-3, HKDF: all RustCrypto or dalek crates. Nothing hand-written. The two lattice crates are young and have had no independent audit that we know of. | `mcp/Cargo.toml` |
+| Secret keys out of logs and tool output? | Yes. Only `wallet_export_mnemonic` with `confirm=true` returns a secret. `Debug` on a stored wallet prints `<redacted>`. The MCP library is held at log level info, because below that it logs whole messages. | `mcp/tests/secrets.rs` (trace logging requested, every tool output and the log searched), store unit tests, the ABEL-002 check in the web console |
+| Keys wiped from memory after use? | Yes, as far as the language allows: session keys, shared secrets, seeds, mnemonics and file buffers are `Zeroizing`; key types wipe themselves on drop. Not covered: copies the allocator, the JSON layer or the OS made, and an exported mnemonic once it is in a reply. | `handshake.rs`, `record.rs`, `identity.rs`, `wallet.rs`, `envelope.rs`, `store.rs` |
+| Tests and README? | 91 workspace tests, 7 frontend tests, a 47-point MCP self-test, a browser test of the web console. This file. | `make check`, `make web-autotest` |
 
-`attacks.rs` has a test that the demos report NOT DEFENDED against a server
-with a check removed, so a green result is not vacuous.
-
-## Best use case
-
-An AI agent that calls tools on a remote MCP server, where the traffic has a
-long life: (1) tool inputs and outputs recorded today must not be readable once
-X25519 falls (harvest now, decrypt later), so use the `pq` transport; (2) what
-the agent signs today ("approved transfer 42") must still be attributable in ten
-years, so sign with ML-DSA instead of ECDSA. The web console's "Best use case"
-page runs this scenario step by step.
-
-## Limitations
+## 16. Limitations
 
 - Only the `pq` transport is quantum-safe in transit. stdio and HTTP are plaintext.
 - Wallet mnemonics and the server identity are unencrypted files (mode 0600).
