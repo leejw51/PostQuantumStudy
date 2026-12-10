@@ -185,3 +185,94 @@ fn no_secret_with_log_setting(log_setting: &str) {
         "trace logging was on, so the log check is not vacuous: {log}"
     );
 }
+
+/// A signature can be checked against a saved wallet by name, so a caller
+/// (a model, say) does not have to send the 2,592-byte public key back.
+#[test]
+fn verify_against_a_saved_wallet() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut child = Command::new(BIN)
+        .arg("--data-dir")
+        .arg(tmp.path())
+        .env_remove("PQ_MCP_LOG")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut s = Session {
+        stdin: child.stdin.take().unwrap(),
+        stdout: BufReader::new(child.stdout.take().unwrap()),
+        next_id: 0,
+        seen: String::new(),
+    };
+    s.request(
+        "initialize",
+        json!({ "protocolVersion": "2025-06-18", "capabilities": {},
+                "clientInfo": { "name": "verify-test", "version": "0" } }),
+    );
+    writeln!(
+        s.stdin,
+        r#"{{"jsonrpc":"2.0","method":"notifications/initialized"}}"#
+    )
+    .unwrap();
+
+    s.call("wallet_create", json!({ "label": "alice" }), true);
+    s.call("wallet_create", json!({ "label": "bob" }), true);
+    let signed = s.call(
+        "sign_message",
+        json!({ "wallet": "alice", "message": "hi" }),
+        true,
+    );
+    let signature = signed["signature"].clone();
+
+    // By wallet: the key and the address both come from the saved wallet.
+    let ok = s.call(
+        "verify_message",
+        json!({ "wallet": "alice", "message": "hi", "signature": signature }),
+        true,
+    );
+    assert_eq!(ok["valid"], true, "{ok}");
+    assert_eq!(ok["address_matches"], true);
+    assert_eq!(ok["claimed_address"], signed["address"]);
+    // The same answer as with the key spelled out.
+    let spelled = s.call(
+        "verify_message",
+        json!({ "public_key": signed["public_key"], "address": signed["address"],
+                "message": "hi", "signature": signature }),
+        true,
+    );
+    assert_eq!(spelled["valid"], true);
+    // Another message, and another wallet, are both refused.
+    let changed = s.call(
+        "verify_message",
+        json!({ "wallet": "alice", "message": "ho", "signature": signature }),
+        true,
+    );
+    assert_eq!(changed["signature_valid"], false, "{changed}");
+    let other = s.call(
+        "verify_message",
+        json!({ "wallet": "bob", "message": "hi", "signature": signature }),
+        true,
+    );
+    assert_eq!(other["valid"], false, "{other}");
+    // Neither key nor wallet, both at once, and an unknown wallet are errors.
+    s.call(
+        "verify_message",
+        json!({ "message": "hi", "signature": signature }),
+        false,
+    );
+    s.call(
+        "verify_message",
+        json!({ "wallet": "alice", "public_key": signed["public_key"],
+                "message": "hi", "signature": signature }),
+        false,
+    );
+    s.call(
+        "verify_message",
+        json!({ "wallet": "nobody", "message": "hi", "signature": signature }),
+        false,
+    );
+    drop(s);
+    child.wait().unwrap();
+}

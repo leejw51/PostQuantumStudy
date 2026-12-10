@@ -321,12 +321,13 @@ pub fn all_tools() -> Vec<Tool> {
     let verify_schema = || {
         schema(
             json!({
-                "public_key": hex("ML-DSA-87 public key (2592 bytes)"),
+                "public_key": hex("ML-DSA-87 public key (2592 bytes). Leave it out when `wallet` is given"),
+                "wallet": { "type": "string", "description": "A saved wallet (address or label): verify against its public key and address, instead of sending `public_key`" },
                 "message": message,
                 "signature": hex("ML-DSA-87 signature (4627 bytes)"),
                 "address": { "type": "string", "description": "Optional claimed address; checked against the public key" },
             }),
-            &["public_key", "message", "signature"],
+            &["message", "signature"],
         )
     };
     vec![
@@ -410,7 +411,7 @@ pub fn all_tools() -> Vec<Tool> {
         tool(
             "verify_message",
             "Verify a signature",
-            "Verify an ML-DSA-87 signature. ML-DSA has no public key recovery, so the public key is an input; if an address is given, also check that the key hashes to it.",
+            "Verify an ML-DSA-87 signature. ML-DSA has no public key recovery, so the verifier needs the public key: give `public_key`, or `wallet` to use a saved wallet's key and address (shorter, and the usual way to check a signature that wallet made). If an address is given, also check that the key hashes to it.",
             verify_schema(),
             read_only(),
         ),
@@ -567,10 +568,27 @@ impl PqServer {
     }
 
     fn verify(&self, args: &Args) -> Result<Value, String> {
-        let public_key = hex_arg(args, "public_key")?;
+        // The key comes from the caller, or from a saved wallet named by the
+        // caller. A wallet also supplies the address to check, unless the
+        // caller claims another one.
+        let saved = match opt_str_arg(args, "wallet")?.filter(|w| !w.trim().is_empty()) {
+            Some(name) => Some(self.app.store.find_wallet(&name)?),
+            None => None,
+        };
+        let public_key = match (&saved, args.get("public_key")) {
+            (Some(_), Some(_)) => {
+                return Err("give either \"public_key\" or \"wallet\", not both".into())
+            }
+            (Some(record), None) => hex::decode(&record.public_key).map_err(|e| e.to_string())?,
+            (None, _) => {
+                hex_arg(args, "public_key").map_err(|e| format!("{e} (or give \"wallet\")"))?
+            }
+        };
         let signature = hex_arg(args, "signature")?;
         let message = str_arg(args, "message")?;
-        let claimed = opt_str_arg(args, "address")?.filter(|a| !a.trim().is_empty());
+        let claimed = opt_str_arg(args, "address")?
+            .filter(|a| !a.trim().is_empty())
+            .or_else(|| saved.as_ref().map(|record| record.address.clone()));
         let signature_valid = wallet::verify_signature(&public_key, message.as_bytes(), &signature);
         let derived = wallet::address_from_public_key(&public_key).ok();
         let address_matches = claimed
