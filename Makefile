@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help hooks testgrok testclaude testai install uninstall start stop end status mcp cli build test check fmt demo crack selftest serve web web-build web-autotest assets clean
+.PHONY: help hooks testgrok testclaude testanthropic testai install uninstall start stop end status mcp cli build test check fmt demo crack selftest serve web web-build web-autotest assets clean
 
 CHROME ?= /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
 
@@ -122,6 +122,8 @@ testgrok: build ## One-off: a real model (Grok, XAI_API_KEY) drives the MCP tool
 
 testclaude: build ## One-off: the same with Claude (ANTHROPIC_API_KEY, or MYANTHROPIC_API_KEY); costs API tokens
 	@scripts/test-ai.sh anthropic
+
+testanthropic: testclaude ## Same as `make testclaude`
 
 testai: build ## The same with another provider: make testai PROVIDER=muse|anthropic|openai|xai
 	@scripts/test-ai.sh $(or $(PROVIDER),xai)
