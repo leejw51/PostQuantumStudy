@@ -10,56 +10,37 @@ does not protect.
 
 ## 1. Quick start
 
-You need Rust (stable), Python 3, and two one-time installs for the web page:
+**1. Start**
 
 ```sh
-rustup target add wasm32-unknown-unknown
-cargo install trunk
+make start
 ```
 
-Then, in the project folder:
+Web console: http://127.0.0.1:8080 · MCP server: http://127.0.0.1:8787/mcp
 
-```sh
-make start          # builds everything, starts the MCP server and the web console
-```
-
-It prints the addresses. On this machine:
-
-| What | Address |
-|---|---|
-| Web console | http://127.0.0.1:8080 |
-| MCP server | http://127.0.0.1:8787/mcp |
-
-Open the web console. The first page explains why the cryptography resists a
-quantum computer; **Break the assumptions** runs the attack demos.
-
-To use the server from Claude Code, paste this in a terminal, start `claude`,
-and type `/mcp` to check that it is connected:
+**2. Connect** Claude Code
 
 ```sh
 claude mcp add --transport http pqmcp-web http://127.0.0.1:8787/mcp
 ```
 
-Then ask in plain words:
+Start `claude`, type `/mcp` to check, then ask:
 
 ```
 > Create a post-quantum wallet called alice and show me its address.
 > Sign the message "I approve transfer 42" with alice.
 > Verify that signature against the message and alice's public key.
-> Run all the crack demos and tell me which security assumption each one tests.
 ```
 
-When you are done:
+**3. Stop**
 
 ```sh
-make stop                              # stops the server and the web console
-claude mcp remove pqmcp-web            # disconnects Claude Code
+make stop
 ```
 
-`make start` listens on every network interface with no login, so that it can
-be tested from another machine; it also prints the Tailscale addresses. To
-keep it to this machine only, use `make start BIND=127.0.0.1`. Run `make help`
-for every command.
+First time only: `rustup target add wasm32-unknown-unknown` and
+`cargo install trunk`. `make start` listens on every interface with no login
+and prints the Tailscale addresses; `make start BIND=127.0.0.1` keeps it local.
 
 | Folder | What | Binary |
 |---|---|---|
