@@ -67,7 +67,9 @@ This table is also in `SECURITY.md`, where each row names the code and test that
 | A9  | Any client may call any tool | MCP servers often have no auth | Optional client signature + allowlist of tool names |
 | A10 | Lattice problems (MLWE / MSIS) stay hard | Believed quantum-resistant; not proven | Hybrid, so a future lattice break does not expose traffic alone |
 
-"Crack" demos (unit tests, `pq-cli crack`, and the web UI's Crack menu):
+"Crack" demos (unit tests, `pq-cli crack`, and the web UI's Crack menu). This is the
+original list of five. The implementation has eight (`reorder`, `canonical` and `oversize`
+were added) and the web page is called "Break the assumptions"; see section 13.
 
 1. Downgrade: a client hello without ML-KEM is rejected.
 2. MITM: a server with the wrong signing key is rejected.
@@ -102,7 +104,7 @@ One MCP handler is served on three transports:
 | Transport | Command | Protection |
 |-----------|---------|------------|
 | stdio | `pq-mcp stdio` | none (local pipe, see A3) |
-| Streamable HTTP ("rpc endpoint") | `pq-mcp http` | none beyond loopback bind, Host/Origin checks, optional bearer token |
+| Streamable HTTP ("rpc endpoint") | `pq-mcp http` | none beyond loopback bind, Host/Origin checks, optional bearer token. `make start` binds 0.0.0.0 instead, by the owner's choice, with no login (section 13) |
 | PQ channel over TCP | `pq-mcp pq` | section 6: hybrid handshake + AEAD records |
 
 MCP surface: the official Rust SDK (`rmcp`) provides the protocol, so the server answers
@@ -289,4 +291,9 @@ the downgrade/replay tests, or the docs.
   hand and prints `<redacted>` for the mnemonic.
 - Transports are in `transports.rs` and the command line in `cli.rs`, not in `main.rs`.
 - The server program is also built as `pqmcp`, with `install`, `uninstall` and `guide`.
-- Wallets: one mnemonic gives many wallets by index; 12-word mnemonics are refused.
+- Wallets: one mnemonic gives many wallets by index; only 24-word mnemonics are accepted
+  (12 to 21 words are refused).
+- `verify_message` takes `wallet` (a saved wallet) in place of `public_key`.
+- `make start` and `make mcp` bind 0.0.0.0 so the server can be tested from another machine
+  (`BIND=127.0.0.1` keeps it local). The programs run directly still default to loopback.
+  There is no login, on purpose: it is an internal research tool.

@@ -34,6 +34,9 @@ Start `claude`, type `/mcp` to check, then ask:
 > Verify that signature against the message and alice's public key.
 ```
 
+`verify_message` takes the signer either as `public_key` (hex) or as `wallet`,
+the name of a saved wallet, whose key and address are then used. Not both.
+
 **3. Stop**
 
 ```sh
@@ -119,23 +122,37 @@ Wallets and identities are stored in `~/.postquantumstudy` (override with
 ## 4. Commands
 
 ```sh
-make check          # fmt, clippy -D warnings, all tests
+make build          # build the workspace: server, CLI and web backend (not the WASM page)
+make check          # secrets check, fmt, clippy -D warnings, all tests
 make demo           # one full run over stdio
 make crack          # attack demos
 make selftest       # 47-point MCP conformance checklist
-make start          # MCP server + web backend in the background (needs trunk)
+make start          # MCP server + web backend in the background, on 0.0.0.0 (needs trunk)
 make stop           # stop everything make start started
+make end            # same as make stop
 make status         # is it running?
-make mcp            # the MCP server alone: HTTP on :8787/mcp, PQ channel on :8788
+make mcp            # the MCP server alone, in the foreground: HTTP on :8787/mcp,
+                    # PQ channel on :8788, on 0.0.0.0 with a printed warning
+make serve          # same as make mcp
+make web            # web console in the foreground, loopback only, no Supervisor
+                    # (its MCP server gets random ports)
 make install        # install pqmcp into Claude Code (section 2)
 make uninstall      # remove it again
 make cli            # chat with a model that calls the MCP tools (section 8)
 make test           # unit and integration tests only: no API key, no tokens
 make testgrok       # one-off: a real model (Grok, XAI_API_KEY) drives the MCP tools
 make testclaude     # the same with Claude (ANTHROPIC_API_KEY or MYANTHROPIC_API_KEY)
+make testanthropic  # same as make testclaude
+make testai         # the same with another provider: PROVIDER=muse|anthropic|openai|xai
 make web-autotest   # drive the real page in headless Chrome
 make assets         # regenerate the page's images (needs XAI_API_KEY)
+make hooks          # install the git pre-commit hook that refuses API keys
 ```
+
+A second `make start` while it is running stops the old one first and starts
+again, so the current settings and newly built programs take effect. `make
+start`, `make mcp` and `make serve` take `BIND=127.0.0.1` to stay on this
+machine.
 
 Client against a running server over the post-quantum channel:
 
@@ -232,6 +249,9 @@ seed with the index first (SHA3-512, own domain), so wallets do not reveal
 each other. The console's envelope test can seal to the second wallet and
 open with it.
 
+Only 24-word BIP-39 mnemonics are accepted. A phrase of 12 to 21 words is
+refused: it carries 128 to 224 bits, too little entropy for an ML-DSA-87 key.
+
 ## 8. Chat
 
 `make cli` (or `pq-cli chat`) lets a model call the MCP tools. It uses the
@@ -276,8 +296,9 @@ OpenAI was not run (the account had no credits).
 
 Found only with a real model: Claude's reply was cut off at the output limit
 when it had to repeat a 2,592-byte public key and a 4,627-byte signature in
-one `verify_message` call. So `verify_message` also takes `wallet` (a saved
-wallet's key and address are used), and the limit is 32,000 tokens.
+one `verify_message` call. So `verify_message` also takes `wallet` in place
+of `public_key` (a saved wallet's key and address are used), and the limit is
+32,000 tokens.
 
 ## 9. Crack the assumptions
 
@@ -322,8 +343,9 @@ Client                                             Server
   |   server key, Ed25519 sig || ML-DSA-65 sig        | Ed25519 AND ML-DSA-65
   |<--------------------------------------------------|
   | check pinned key, both signatures                 |
-  | master = HKDF-SHA3-256(ss_pq || ss_x,             |
-  |    salt = nonces, info = "pq-mcp/v1" || transcript |
+  | master = HKDF-SHA3-256(ikm = ss_pq || ss_x,       |
+  |    salt = nonces,                                 |
+  |    info = "pq-mcp/v1" || transcript hash)         |
   |== ChaCha20-Poly1305 records, seq in the nonce ====|
   | [optional] client signature in the first record   |
   | JSON-RPC (MCP), one message per record            |
@@ -398,6 +420,8 @@ Built on the official Rust SDK (`rmcp`). Transports: stdio, Streamable HTTP
 (sessions and the stateless 2026-07-28 mode), and the PQ channel. Features:
 tools (15, with output schemas and annotations), resources and templates,
 subscriptions, prompts, completion, logging, progress, pagination, ping.
+`verify_message` and its alias `pq_verify` accept `wallet` (a saved wallet)
+in place of `public_key`.
 Not implemented: sampling, elicitation, roots (server-to-client requests this
 server has no use for), and OAuth; HTTP has an optional static bearer token.
 
@@ -414,6 +438,9 @@ server has no use for), and OAuth; HTTP has an optional static bearer token.
 
 - Only the `pq` transport is quantum-safe in transit. stdio and HTTP are plaintext.
 - Wallet mnemonics and the server identity are unencrypted files (mode 0600).
+- `make start` listens on every interface and there is no login, on purpose
+  (internal research tool). `BIND=127.0.0.1` keeps it local.
+- Only 24-word mnemonics can be imported.
 - The wallet address looks like an EVM address but is a hash of an ML-DSA-87
   key. It cannot sign chain transactions; funds sent to it are lost.
 - Rekeying is by message count only; no time-based rekey, no session resumption.
