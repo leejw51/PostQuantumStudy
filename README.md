@@ -252,7 +252,7 @@ console. Each demo plays the attacker against the real code:
 | replay | A7 | resent frame closes the session |
 | tamper | A4 | one flipped bit closes the session |
 | reorder | A7 | swapped frames close the session |
-| oversize | A6, A7 | a frame announced as 4 GiB, one byte over 1 MiB, or shorter than its tag closes the session before any allocation (ABEL-004) |
+| oversize | none of A1 to A10: availability | a frame announced as 4 GiB, one byte over 1 MiB, or shorter than its tag closes the session before any allocation (ABEL-004) |
 | canonical | A8, A10 | second encodings of one value (ML-KEM coefficient + q, X25519 high bit or 9 + p, repeated or unsorted suites, trailing byte) are refused |
 | classical | A1 | explained only: no quantum computer was used |
 

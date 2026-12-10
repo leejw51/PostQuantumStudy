@@ -499,7 +499,9 @@ async fn tamper(target: &Target) -> Report {
 async fn oversize(target: &Target) -> Report {
     let mut r = blank(
         "oversize",
-        &["A6", "A7"],
+        // Not one of the ten confidentiality/authenticity assumptions: this
+        // is about availability (memory exhaustion).
+        &[],
         "Oversized frame (ABEL-004 edge cases)",
         "Announce a frame far larger than allowed and send only a few bytes, to make the server reserve the memory first. In Abelian an oversized P2P message did exactly that.",
         "The length prefix is checked against the 1 MiB limit before any buffer is allocated, so the session closes on the 4-byte prefix alone. Frames too short to hold a tag are refused the same way.",
