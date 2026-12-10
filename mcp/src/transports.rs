@@ -31,30 +31,48 @@ pub async fn serve_stdio(app: Arc<App>) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// A JSON-RPC error to send in place of a reply that does not fit in a frame.
-/// `None` when the line is not a reply to a request: a notification or a
-/// request of the server's own has no waiting caller to tell.
-fn oversized_reply(line: &str) -> Option<String> {
-    let message = serde_json::from_str::<serde_json::Value>(line).ok()?;
-    if message.get("method").is_some() {
-        return None;
+/// What to do with an outgoing message that does not fit in one frame.
+#[derive(Debug, PartialEq)]
+enum Oversized {
+    /// A reply to one request: send this error under the same id instead.
+    Answer(String),
+    /// A notification: nobody waits for it.
+    Drop,
+    /// Anything else (a batch, a request from the server, junk): a caller is
+    /// waiting and cannot be answered, so the session has to end.
+    Close,
+}
+
+fn oversized(line: &str) -> Oversized {
+    let Ok(message) = serde_json::from_str::<serde_json::Value>(line) else {
+        return Oversized::Close;
+    };
+    let id = message.get("id").filter(|id| !id.is_null());
+    match (message.get("method").is_some(), id) {
+        (true, None) => Oversized::Drop,
+        (false, Some(id)) => {
+            let error = serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "error": {
+                    "code": -32603,
+                    "message": format!(
+                        "the reply is {} bytes, more than one frame of the PQ channel can carry ({} bytes); ask for less",
+                        line.len(),
+                        crate::channel::record::MAX_PLAINTEXT
+                    ),
+                },
+            })
+            .to_string();
+            // An absurdly long id would make the error too large as well.
+            if error.len() <= crate::channel::record::MAX_PLAINTEXT {
+                Oversized::Answer(error)
+            } else {
+                Oversized::Close
+            }
+        }
+        _ => Oversized::Close,
     }
-    let id = message.get("id").filter(|id| !id.is_null())?.clone();
-    let error = serde_json::json!({
-        "jsonrpc": "2.0",
-        "id": id,
-        "error": {
-            "code": -32603,
-            "message": format!(
-                "the reply is {} bytes, more than one frame of the PQ channel can carry ({} bytes); ask for less",
-                line.len(),
-                crate::channel::record::MAX_PLAINTEXT
-            ),
-        },
-    })
-    .to_string();
-    // An absurdly long id would make the error too large as well.
-    (error.len() <= crate::channel::record::MAX_PLAINTEXT).then_some(error)
 }
 
 /// Build the HTTP router: `POST/GET/DELETE /mcp` and `GET /health`.
@@ -248,16 +266,22 @@ where
                 // A reply too big for one frame cannot be sent. Tell the
                 // client so, under the same id, and keep the session.
                 let line = if line.len() > crate::channel::record::MAX_PLAINTEXT {
-                    match oversized_reply(&line) {
-                        Some(error) => error,
-                        // Not a reply (a notification, say): nobody is
-                        // waiting for it, so it is dropped and logged.
-                        None => {
+                    match oversized(&line) {
+                        Oversized::Answer(error) => error,
+                        // Nobody is waiting for a notification.
+                        Oversized::Drop => {
                             tracing::warn!(
                                 bytes = line.len(),
-                                "dropped a message too large for one frame"
+                                "dropped a notification too large for one frame"
                             );
                             continue;
+                        }
+                        // A batch, or a request of the server's own: someone
+                        // is waiting and cannot be told. A closed connection
+                        // is the one signal every client understands.
+                        Oversized::Close => {
+                            closed.cancel();
+                            return Err(crate::channel::ChannelError::FrameTooLarge(line.len()));
                         }
                     }
                 } else {
@@ -309,21 +333,29 @@ mod tests {
     const WAIT: Duration = Duration::from_secs(30);
 
     #[test]
-    fn only_replies_are_turned_into_an_error() {
+    fn what_happens_to_a_message_too_large_to_send() {
         let big = "x".repeat(40);
+        // A reply: the caller gets an error under its id.
         let reply = json!({ "jsonrpc": "2.0", "id": 7, "result": big }).to_string();
-        let error: Value = serde_json::from_str(&oversized_reply(&reply).unwrap()).unwrap();
+        let Oversized::Answer(error) = oversized(&reply) else {
+            panic!("a reply must be answered");
+        };
+        let error: Value = serde_json::from_str(&error).unwrap();
         assert_eq!(error["id"], 7);
         assert_eq!(error["error"]["code"], -32603);
-        // A notification, a request from the server, and junk have no caller.
+        // A notification: dropped, nobody waits.
+        let note = json!({ "jsonrpc": "2.0", "method": "notifications/progress", "params": big });
+        assert_eq!(oversized(&note.to_string()), Oversized::Drop);
+        // A batch, a request of the server's own, a reply without an id, and
+        // junk: a caller waits and cannot be told, so the session must end.
         for other in [
-            json!({ "jsonrpc": "2.0", "method": "notifications/progress", "params": big }),
+            json!([{ "jsonrpc": "2.0", "id": 1, "result": big }]),
             json!({ "jsonrpc": "2.0", "id": 9, "method": "sampling/createMessage" }),
             json!({ "jsonrpc": "2.0", "id": null, "result": big }),
         ] {
-            assert!(oversized_reply(&other.to_string()).is_none(), "{other}");
+            assert_eq!(oversized(&other.to_string()), Oversized::Close, "{other}");
         }
-        assert!(oversized_reply("not json").is_none());
+        assert_eq!(oversized("not json"), Oversized::Close);
     }
 
     /// A reply too large for one frame cannot be delivered. The client gets
