@@ -149,9 +149,57 @@ pub async fn run(id: &str, target: &Target) -> Result<Report, String> {
         other => return Err(format!("unknown demo {other:?}; choose one of {DEMOS:?}")),
     };
     report.target = target.describe();
-    report.defended = report.executed && report.steps.iter().all(|s| s.ok);
+    judge(&mut report);
     report.elapsed_ms = started.elapsed().as_millis();
     Ok(report)
+}
+
+/// How many steps each demo runs when nothing gets in its way.
+fn designed_steps(id: &str) -> usize {
+    match id {
+        "downgrade" => 3,
+        "mitm" => 4,
+        "replay" => 2,
+        "tamper" => 3,
+        "reorder" => 1,
+        "canonical" => 9,
+        "oversize" => 6,
+        "classical" => 3,
+        _ => 0,
+    }
+}
+
+/// Decide `defended`. A demo that ran no step, or fewer steps than it is
+/// designed to run, has not shown that anything was refused: "every step
+/// passed" is true of an empty list. The shortfall is recorded as a failed
+/// step so the report says why.
+fn judge(report: &mut Report) {
+    let designed = designed_steps(report.id);
+    if report.steps.len() != designed {
+        report.steps.push(step(
+            format!("run all {designed} steps of this demo"),
+            format!(
+                "{} steps ran: the demo is incomplete and proves nothing",
+                report.steps.len()
+            ),
+            false,
+        ));
+    }
+    report.defended =
+        report.executed && !report.steps.is_empty() && report.steps.iter().all(|s| s.ok);
+}
+
+/// A ServerHello for `client_hello` made by an attacker with their own
+/// identity, then edited.
+fn forged_hello(
+    client_hello: &[u8],
+    edit: impl FnOnce(&mut ServerHello),
+) -> Result<Vec<u8>, ChannelError> {
+    let rogue = Identity::generate()?;
+    let (hello, _) = server_respond(client_hello, &rogue)?;
+    let mut hello = ServerHello::decode(&hello)?;
+    edit(&mut hello);
+    Ok(hello.encode())
 }
 
 /// Run every demo.
@@ -226,8 +274,13 @@ async fn downgrade(target: &Target) -> Report {
             return r;
         }
     };
-    let Ok(base) = ClientHello::decode(genuine.hello_bytes()) else {
-        return r;
+    let base = match ClientHello::decode(genuine.hello_bytes()) {
+        Ok(base) => base,
+        Err(e) => {
+            r.steps
+                .push(step("decode the generated hello", e.to_string(), false));
+            return r;
+        }
     };
 
     let mut classical = base.clone();
@@ -254,26 +307,20 @@ async fn downgrade(target: &Target) -> Report {
     );
 
     // Client side: a (forged) ServerHello that picks the classical suite.
-    if let Ok(rogue) = Identity::generate() {
-        if let Ok((sh, _)) = server_respond(genuine.hello_bytes(), &rogue) {
-            if let Ok(mut sh) = ServerHello::decode(&sh) {
-                sh.suite = SUITE_X25519_ONLY;
-                let res = genuine.finish(&sh.encode(), &ServerPin::TrustOnFirstUse);
-                r.steps.push(match res {
-                    Err(e) => step(
-                        "answer the client with a ServerHello that picks suite 0x01",
-                        format!("client refused: {e}"),
-                        matches!(e, ChannelError::Downgrade { .. }),
-                    ),
-                    Ok(_) => step(
-                        "answer the client with a ServerHello that picks suite 0x01",
-                        "client ACCEPTED the classical suite",
-                        false,
-                    ),
-                });
-            }
-        }
-    }
+    let attempt = "answer the client with a ServerHello that picks suite 0x01";
+    r.steps.push(
+        match forged_hello(genuine.hello_bytes(), |sh| sh.suite = SUITE_X25519_ONLY) {
+            Ok(hello) => match genuine.finish(&hello, &ServerPin::TrustOnFirstUse) {
+                Err(e) => step(
+                    attempt,
+                    format!("client refused: {e}"),
+                    matches!(e, ChannelError::Downgrade { .. }),
+                ),
+                Ok(_) => step(attempt, "client ACCEPTED the classical suite", false),
+            },
+            Err(e) => step(attempt, format!("could not build the forgery: {e}"), false),
+        },
+    );
     r
 }
 
@@ -304,45 +351,51 @@ async fn mitm(target: &Target) -> Report {
                 step(attempt, "client ACCEPTED the attacker", false)
             }
         };
-    let Ok(rogue) = Identity::generate() else {
-        return r;
-    };
+    let not_built =
+        |attempt: &str, e: ChannelError| step(attempt, format!("could not build it: {e}"), false);
 
     // 1. Attacker terminates the handshake with their own identity.
-    if let Ok(hs) = ClientHandshake::start() {
-        if let Ok((sh, _)) = server_respond(hs.hello_bytes(), &rogue) {
-            r.steps.push(outcome(
-                "answer the client's hello with the attacker's own key and signature",
-                hs.finish(&sh, &pin),
-                |e| matches!(e, ChannelError::ServerKeyMismatch { .. }),
-            ));
-        }
-    }
+    let attempt = "answer the client's hello with the attacker's own key and signature";
+    let forged = ClientHandshake::start().and_then(|hs| {
+        let hello = forged_hello(hs.hello_bytes(), |_| {})?;
+        Ok((hs, hello))
+    });
+    r.steps.push(match forged {
+        Ok((hs, hello)) => outcome(attempt, hs.finish(&hello, &pin), |e| {
+            matches!(e, ChannelError::ServerKeyMismatch { .. })
+        }),
+        Err(e) => not_built(attempt, e),
+    });
 
     // 2 and 3 need the real server's hello.
-    match genuine_exchange(target).await {
-        Ok((hs, sh)) => {
+    let genuine = match genuine_exchange(target).await {
+        Ok((hs, sh)) => ServerHello::decode(&sh).map(|real| (hs, real)),
+        Err(e) => Err(e),
+    };
+    match genuine {
+        Ok((hs, real)) => {
             // 2. Present the real public key, sign with the attacker's key.
-            if let (Ok(real), Ok(hs2)) = (ServerHello::decode(&sh), ClientHandshake::start()) {
-                if let Ok((forged, _)) = server_respond(hs2.hello_bytes(), &rogue) {
-                    if let Ok(mut forged) = ServerHello::decode(&forged) {
-                        forged.server_pk = real.server_pk.clone();
-                        r.steps.push(outcome(
-                            "present the real server's public key, signed with the attacker's key",
-                            hs2.finish(&forged.encode(), &pin),
-                            |e| matches!(e, ChannelError::BadSignature(_)),
-                        ));
-                    }
-                }
-                // 3. Relay the real ServerHello with the key share replaced.
-                let mut relayed = real;
-                relayed.x25519_pk[0] ^= 1;
-                r.steps.push(outcome(
-                    "relay the real ServerHello with one bit of its X25519 share changed",
-                    hs.finish(&relayed.encode(), &pin),
-                    |e| matches!(e, ChannelError::BadSignature(_)),
-                ));
-            }
+            let attempt = "present the real server's public key, signed with the attacker's key";
+            let forged = ClientHandshake::start().and_then(|hs2| {
+                let hello = forged_hello(hs2.hello_bytes(), |sh| {
+                    sh.server_pk = real.server_pk.clone()
+                })?;
+                Ok((hs2, hello))
+            });
+            r.steps.push(match forged {
+                Ok((hs2, hello)) => outcome(attempt, hs2.finish(&hello, &pin), |e| {
+                    matches!(e, ChannelError::BadSignature(_))
+                }),
+                Err(e) => not_built(attempt, e),
+            });
+            // 3. Relay the real ServerHello with the key share replaced.
+            let mut relayed = real;
+            relayed.x25519_pk[0] ^= 1;
+            r.steps.push(outcome(
+                "relay the real ServerHello with one bit of its X25519 share changed",
+                hs.finish(&relayed.encode(), &pin),
+                |e| matches!(e, ChannelError::BadSignature(_)),
+            ));
         }
         Err(e) => r.steps.push(step(
             "fetch a genuine ServerHello to relay",
@@ -578,13 +631,16 @@ async fn reorder(target: &Target) -> Report {
         "Each frame only decrypts at its own position in the stream, so dropping or reordering frames ends the session.",
     );
     match session(target).await {
-        Ok((mut reader, mut writer)) => {
-            if let (Ok(_first), Ok(second)) = (writer.seal_only(PROBE), writer.seal_only(PROBE)) {
+        Ok((mut reader, mut writer)) => match (writer.seal_only(PROBE), writer.seal_only(PROBE)) {
+            (Ok(_first), Ok(second)) => {
                 let _ = writer.send_raw(&second).await;
                 r.steps
                     .push(expect_closed(&mut reader, "deliver frame #2 before frame #1").await);
             }
-        }
+            (Err(e), _) | (_, Err(e)) => {
+                r.steps.push(step("seal two frames", e.to_string(), false))
+            }
+        },
         Err(e) => r
             .steps
             .push(step("open a session", format!("failed: {e}"), false)),
@@ -654,8 +710,13 @@ async fn canonical(target: &Target) -> Report {
             return r;
         }
     };
-    let Ok(base) = ClientHello::decode(genuine.hello_bytes()) else {
-        return r;
+    let base = match ClientHello::decode(genuine.hello_bytes()) {
+        Ok(base) => base,
+        Err(e) => {
+            r.steps
+                .push(step("decode the generated hello", e.to_string(), false));
+            return r;
+        }
     };
 
     // 1. ABEL-001 itself: one lattice coefficient shifted by +q.
@@ -677,6 +738,13 @@ async fn canonical(target: &Target) -> Report {
             )
             .await,
         );
+    } else {
+        // About one coefficient in four can be shifted, and there are 768.
+        r.steps.push(step(
+            "write one ML-KEM coefficient as c + q",
+            "no coefficient of this key is small enough to shift",
+            false,
+        ));
     }
 
     // 2. X25519 ignores bit 255: same key, same shared secret, other bytes.
@@ -742,33 +810,40 @@ async fn canonical(target: &Target) -> Report {
     // 6. The client applies the same rule to what the server sends.
     match genuine_exchange(target).await {
         Ok((hs, sh)) => {
-            if let Ok(mut hello) = ServerHello::decode(&sh) {
-                hello.x25519_pk[31] |= 0x80;
-                let attempt = "relay the real ServerHello with the top bit of its X25519 key set";
-                r.steps
-                    .push(match hs.finish(&hello.encode(), &target.pin()) {
+            let attempt = "relay the real ServerHello with the top bit of its X25519 key set";
+            r.steps.push(match ServerHello::decode(&sh) {
+                Ok(mut hello) => {
+                    hello.x25519_pk[31] |= 0x80;
+                    match hs.finish(&hello.encode(), &target.pin()) {
                         Err(e) => step(
                             attempt,
                             format!("client refused: {e}"),
                             matches!(e, ChannelError::InvalidKey(_)),
                         ),
                         Ok(_) => step(attempt, "client ACCEPTED the alias", false),
-                    });
-            }
+                    }
+                }
+                Err(e) => step(
+                    attempt,
+                    format!("the ServerHello does not decode: {e}"),
+                    false,
+                ),
+            });
             let mut padded = sh.clone();
             padded.push(0);
             let attempt = "relay the real ServerHello with one extra byte appended";
-            if let Ok(hs) = ClientHandshake::start() {
-                // A fresh handshake: only the decoder is under test here.
-                r.steps.push(match hs.finish(&padded, &target.pin()) {
+            // A fresh handshake: only the decoder is under test here.
+            r.steps.push(match ClientHandshake::start() {
+                Ok(hs) => match hs.finish(&padded, &target.pin()) {
                     Err(e) => step(
                         attempt,
                         format!("client refused: {e}"),
                         matches!(e, ChannelError::Malformed(_)),
                     ),
                     Ok(_) => step(attempt, "client ACCEPTED trailing bytes", false),
-                });
-            }
+                },
+                Err(e) => step(attempt, e.to_string(), false),
+            });
         }
         Err(e) => r.steps.push(step(
             "fetch a ServerHello for the client-side checks",
@@ -813,21 +888,172 @@ fn classical() -> Report {
 mod tests {
     use super::*;
 
+    /// Steps each demo runs against a working target. Written out here, not
+    /// taken from `designed_steps`, so a step that silently stops running
+    /// fails this test.
+    const STEPS: &[(&str, usize)] = &[
+        ("downgrade", 3),
+        ("mitm", 4),
+        ("replay", 2),
+        ("tamper", 3),
+        ("reorder", 1),
+        ("canonical", 9),
+        ("oversize", 6),
+        ("classical", 3),
+    ];
+
     #[tokio::test]
     async fn every_executed_demo_is_defended_in_process() {
         let target = Target::in_process().unwrap();
         let reports = run_all(&target).await;
         assert_eq!(reports.len(), DEMOS.len());
-        for r in &reports {
-            assert!(!r.steps.is_empty(), "{} has no steps", r.id);
+        assert_eq!(
+            STEPS.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+            DEMOS,
+            "the step table lists every demo"
+        );
+        for (r, (id, steps)) in reports.iter().zip(STEPS) {
+            assert_eq!(r.id, *id);
+            assert_eq!(r.steps.len(), *steps, "{id}: {:#?}", r.steps);
+            assert_eq!(designed_steps(id), *steps, "{id}");
             if r.executed {
                 assert!(r.defended, "{} was not defended: {:#?}", r.id, r.steps);
+                assert!(r.steps.iter().all(|s| s.ok));
             } else {
                 assert_eq!(r.id, "classical");
                 assert!(!r.defended);
             }
         }
         assert!(run("nope", &target).await.is_err());
+    }
+
+    /// "Every step passed" must not hold for a demo that ran nothing, or
+    /// that stopped early.
+    #[test]
+    fn a_demo_with_missing_steps_is_not_defended() {
+        let passed = || step("attack", "refused", true);
+        for id in DEMOS.iter().filter(|id| **id != "classical") {
+            let designed = designed_steps(id);
+            assert!(designed > 0, "{id}");
+            for ran in 0..designed {
+                let mut r = blank(id, &[], "", "", "");
+                r.steps = vec![passed(); ran];
+                judge(&mut r);
+                assert!(!r.defended, "{id} with {ran} of {designed} steps");
+                let last = r.steps.last().unwrap();
+                assert!(!last.ok && last.observed.contains("incomplete"));
+            }
+            // More steps than designed is also not what was meant to run.
+            let mut r = blank(id, &[], "", "", "");
+            r.steps = vec![passed(); designed + 1];
+            judge(&mut r);
+            assert!(!r.defended, "{id}");
+            // The full set, all refused: defended, and nothing is added.
+            let mut r = blank(id, &[], "", "", "");
+            r.steps = vec![passed(); designed];
+            judge(&mut r);
+            assert!(r.defended, "{id}");
+            assert_eq!(r.steps.len(), designed);
+            // One step not refused: not defended.
+            r.steps[designed - 1].ok = false;
+            judge(&mut r);
+            assert!(!r.defended, "{id}");
+        }
+        // Not executed is never defended.
+        let mut r = classical();
+        judge(&mut r);
+        assert!(!r.executed && !r.defended);
+        assert_eq!(r.steps.len(), 3);
+    }
+
+    /// Nothing is listening: no session can be opened, so no demo may claim
+    /// that an attack was refused.
+    #[tokio::test]
+    async fn no_demo_is_defended_against_a_closed_port() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        drop(listener);
+        let target = Target::Tcp {
+            addr,
+            fingerprint: [0u8; 32],
+        };
+        let reports = run_all(&target).await;
+        assert_eq!(reports.len(), DEMOS.len());
+        for r in &reports {
+            assert!(!r.defended, "{} claims a defence: {:#?}", r.id, r.steps);
+            assert!(!r.steps.is_empty(), "{}", r.id);
+            if r.executed {
+                assert!(r.steps.iter().any(|s| !s.ok), "{}", r.id);
+            }
+        }
+    }
+
+    /// A server with the real handshake and no record layer on its receiving
+    /// side: it never decrypts what it gets, so it checks neither the tag nor
+    /// the order, and answers every frame (even a truncated one) with a
+    /// correctly sealed reply.
+    async fn weak_server() -> Target {
+        use crate::channel::{Direction, Sealer, DEFAULT_REKEY_AFTER};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let identity = Arc::new(Identity::generate().unwrap());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let fingerprint = identity.public().fingerprint();
+        tokio::spawn(async move {
+            while let Ok((mut s, _)) = listener.accept().await {
+                let identity = identity.clone();
+                tokio::spawn(async move {
+                    let Ok(hello) = read_msg(&mut s).await else {
+                        return;
+                    };
+                    let Ok((server_hello, keys)) = server_respond(&hello, &identity) else {
+                        return;
+                    };
+                    if write_msg(&mut s, &server_hello).await.is_err() {
+                        return;
+                    }
+                    let mut sealer =
+                        Sealer::new(&keys.s2c, Direction::ServerToClient, DEFAULT_REKEY_AFTER);
+                    let mut client_finish_seen = false;
+                    while let Ok(len) = s.read_u32().await {
+                        let mut body = vec![0u8; (len as usize).min(MAX_FRAME)];
+                        let complete = s.read_exact(&mut body).await.is_ok();
+                        if !client_finish_seen {
+                            client_finish_seen = true;
+                            continue;
+                        }
+                        let reply = sealer.seal(b"{}").unwrap();
+                        if s.write_all(&reply).await.is_err() || !complete {
+                            break;
+                        }
+                    }
+                });
+            }
+        });
+        Target::Tcp { addr, fingerprint }
+    }
+
+    /// Negative controls: the record-layer demos must notice a server that
+    /// processes replayed, modified and reordered frames.
+    #[tokio::test]
+    async fn record_demos_detect_a_server_that_checks_nothing() {
+        let target = weak_server().await;
+        for (id, steps) in [("replay", 2), ("tamper", 3), ("reorder", 1)] {
+            let r = run(id, &target).await.unwrap();
+            assert!(r.executed);
+            assert_eq!(r.steps.len(), steps, "{id}: {:#?}", r.steps);
+            assert!(!r.defended, "{id} missed it: {:#?}", r.steps);
+            // Every attack step (all but the control) was answered.
+            for s in r.steps.iter().filter(|s| !s.attempt.starts_with("control")) {
+                assert!(!s.ok, "{id}: {s:?}");
+                assert!(s.observed.contains("ANSWERED"), "{id}: {s:?}");
+            }
+        }
+        // The same server still has the real handshake, so the handshake
+        // demo passes: the three failures above are about the record layer.
+        let r = run("mitm", &target).await.unwrap();
+        assert!(r.defended, "{:#?}", r.steps);
     }
 
     /// The demos must be able to fail: against a server that skips the
