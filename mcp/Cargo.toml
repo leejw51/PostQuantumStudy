@@ -1,5 +1,6 @@
 [package]
 name = "pq-mcp"
+default-run = "pqmcp"
 description = "Post-quantum wallet MCP server (ML-DSA-87 / ML-KEM-1024): stdio + Streamable HTTP"
 version.workspace = true
 edition.workspace = true
