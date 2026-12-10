@@ -259,6 +259,10 @@
   .secret textarea { background: var(--panel); }
   .secret .dim { margin: 8px 0 0; color: var(--soft); }
   .secret .btn.small { margin: 8px 6px 0 0; }
+  /* A field someone types or pastes a secret into: drawn as dots like a
+     password, but still editable (so no user-select: none here). */
+  .masked-input { -webkit-text-security: disc; letter-spacing: .08em; }
+  @supports not (-webkit-text-security: disc) { .masked-input { color: transparent; text-shadow: 0 0 9px var(--text); caret-color: var(--text); } }
   .masked { -webkit-text-security: disc; user-select: none; -webkit-user-select: none; letter-spacing: .08em; }
   @supports not (-webkit-text-security: disc) { .masked { color: transparent; text-shadow: 0 0 9px var(--text); } }
 
@@ -597,7 +601,8 @@
     </section>
     <section class="card">
       <h2 data-i18n="w.import"></h2>
-      <label for="import-mnemonic" data-i18n="w.import.words"></label><textarea id="import-mnemonic" rows="2" spellcheck="false"></textarea>
+      <label for="import-mnemonic" data-i18n="w.import.words"></label><textarea id="import-mnemonic" class="masked-input" rows="2" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"></textarea>
+      <button class="btn small" id="import-toggle" data-action="import-toggle" data-i18n="w.show" aria-pressed="false"></button>
       <label for="import-label" data-i18n="w.label"></label><input id="import-label" />
       <button class="btn" data-action="wallet-import" data-i18n="w.import"></button>
       <div id="import-msg" class="res"></div>
