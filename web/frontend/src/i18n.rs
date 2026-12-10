@@ -175,6 +175,7 @@ pub const DICT: &[(&str, &str, &str, &str)] = &[
     ("ov.cta4", "Why it is quantum-safe", "왜 양자에 안전한가", "點解抗量子"),
     ("y.title", "Why it resists a quantum computer", "왜 양자컴퓨터에 버티는가", "點解頂得住量子電腦"),
     ("y.lead", "The hard problem underneath, with numbers you can change, and what the ml-kem and ml-dsa crates do with it.", "바탕이 되는 어려운 문제를 숫자를 바꿔 가며 보고, ml-kem과 ml-dsa 크레이트가 그것으로 무엇을 하는지 알아봅니다.", "用可以改嘅數字睇底層嗰個難題，同埋 ml-kem、ml-dsa 兩個 crate 點樣用佢。"),
+    ("y.open", "Open it full size", "크게 보기", "放大睇"),
     ("grp.start", "Start", "시작", "開始"),
     ("grp.wallet", "Wallet", "지갑", "錢包"),
     ("grp.security", "Security", "보안", "安全"),

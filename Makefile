@@ -54,6 +54,7 @@ start: build web-build $(SUPERVISOR)/supervisord ## Start the MCP server and the
 	if $(SUPERVISORCTL) status pq-web | grep -q RUNNING; then \
 	  echo "this machine"; \
 	  echo "  web console : http://127.0.0.1:$(WEB_PORT)"; \
+	  echo "  explainer   : http://127.0.0.1:$(WEB_PORT)/?page=why   (why it is quantum-safe; also on the first page)"; \
 	  echo "  MCP server  : http://127.0.0.1:$(MCP_HTTP_PORT)/mcp   (PQ channel: 127.0.0.1:$(MCP_PQ_PORT))"; \
 	  echo "  Claude Code : claude mcp add --transport http pqmcp-web http://127.0.0.1:$(MCP_HTTP_PORT)/mcp"; \
 	  for h in $(REMOTE_HOSTS); do \

@@ -533,7 +533,8 @@ fn show_page(name: &str) {
 }
 
 /// The documents shown in frames: (page, frame element, file).
-const FRAMES: [(&str, &str, &str); 2] = [
+const FRAMES: [(&str, &str, &str); 3] = [
+    ("overview", "why-frame-home", "post-quantum.html"),
     ("arch", "arch-frame", "architecture.html"),
     ("why", "why-frame", "post-quantum.html"),
 ];
@@ -1720,6 +1721,15 @@ async fn autotest() {
         format!("{src}, {} bytes", served.len()),
     );
 
+    handle("nav".into(), "overview".into()).await;
+    check(
+        "quantum-safety explainer is on the first page",
+        el("why-frame-home").get_attribute("src").as_deref()
+            == Some("post-quantum.html?theme=dark#en"),
+        el("why-frame-home")
+            .get_attribute("src")
+            .unwrap_or_default(),
+    );
     handle("nav".into(), "why".into()).await;
     let src = el("why-frame").get_attribute("src").unwrap_or_default();
     let served = fetch_text("post-quantum.html").await.unwrap_or_default();
@@ -1844,6 +1854,7 @@ fn main() {
         load_status().await;
         let _ = refresh_wallets(None).await;
         animate_in("#page-overview > *");
+        load_frame("overview");
         // Deep links: ?page=crack opens a page, &run=replay runs a demo there.
         if let Some(page) = query_param("page") {
             if document()
