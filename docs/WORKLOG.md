@@ -521,3 +521,7 @@ blur, so glass was judged in Chromium and the simulators.
   - row 3 checks it (= or ≠)
   - then a count of the error guesses the attacker would need: here, and 5^768 ≈ 10^536 for ML-KEM-768
 - It replays when the slider rests, on New numbers, on Replay, and the first time it scrolls into view. Plain JS with no dependencies; reduced motion shows the end state.
+- "The smallest version: one number" (before everything else in section 2): s × A + e = b on a clock of 11 positions (a prime), with 1–2 digit numbers and A ∈ {2, 3, 4, 6}, so the undo number always multiplies with A to 12 = one turn + 1; the clock has a hand.
+  - The attacker multiplies by A⁻¹: the dot spins round the clock, counting turns.
+  - It lands on s when e = 0 and far away otherwise: +1 noise becomes 1 × A⁻¹ positions.
+  - A note on why rounding would undo the noise without the wrap-around.

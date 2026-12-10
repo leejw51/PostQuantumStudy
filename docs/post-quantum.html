@@ -129,6 +129,37 @@
   .plain-sum { margin: 12px 0 0; padding: 10px 14px; border-radius: 10px; background: color-mix(in srgb, var(--mint) 10%, transparent); border: 1px solid color-mix(in srgb, var(--mint) 30%, transparent); color: var(--text); max-width: none; }
   @media (prefers-reduced-motion: reduce) { .plain-steps li { opacity: 1; transform: none; transition: none; } .plain-art *, .a1 i, .a2 i { animation: none !important; } }
 
+  /* ---- the smallest version: one number on an 11-position clock */
+  .tiny-grid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 18px; align-items: center; margin-top: 6px; }
+  @media (max-width: 720px) { .tiny-grid { grid-template-columns: minmax(0, 1fr); } }
+  .tiny-step { padding: 12px 14px; margin: 8px 0; border-radius: 12px; background: var(--well); border: 1px solid var(--line); opacity: .35; transform: translateY(6px); transition: opacity .45s ease, transform .6s cubic-bezier(.2,.8,.2,1), border-color .3s; }
+  .tiny-step.on { opacity: 1; transform: none; }
+  .tiny-step.ok { border-color: color-mix(in srgb, var(--mint) 55%, var(--line)); }
+  .tiny-step.no { border-color: color-mix(in srgb, var(--red) 55%, var(--line)); }
+  .tiny-cap { display: block; font-size: 12.5px; color: var(--muted); margin-bottom: 8px; }
+  .tiny-eq { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .op { font: 600 18px var(--mono); color: var(--muted); }
+  .tok { position: relative; min-width: 46px; height: 46px; padding: 0 10px; border-radius: 12px; display: inline-grid; place-items: center; font: 700 22px var(--mono); font-variant-numeric: tabular-nums;
+    color: var(--text); background: var(--panel); border: 1px solid var(--line2); transform: scale(.6); opacity: 0; transition: transform .5s cubic-bezier(.34,1.56,.64,1), opacity .3s ease, background .3s, color .3s; }
+  .tok.in { transform: none; opacity: 1; }
+  .tok::after { content: attr(data-l); position: absolute; top: calc(100% + 3px); left: 50%; transform: translateX(-50%); font: 600 10.5px var(--sans); color: var(--muted); white-space: nowrap; }
+  .tiny-eq { padding-bottom: 16px; }
+  .tok.s { color: var(--on); background: var(--mint); border-color: transparent; box-shadow: 0 0 16px color-mix(in srgb, var(--mint) 40%, transparent); }
+  .tok.e { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 55%, transparent); }
+  .tok.b { color: var(--blue); border-color: color-mix(in srgb, var(--blue) 55%, transparent); }
+  .tok.inv { color: var(--soft); }
+  .tok.big { font-size: 18px; color: var(--soft); }
+  .tok.g.ok { color: var(--on); background: var(--mint); border-color: transparent; }
+  .tok.g.no { color: #fff; background: var(--red); border-color: transparent; box-shadow: 0 0 16px color-mix(in srgb, var(--red) 45%, transparent); }
+  .tiny-note { display: block; margin-top: 4px; font: 12.5px var(--mono); color: var(--muted); min-height: 1.4em; }
+  .tiny-nomod { font-size: 13px; color: var(--muted); margin-top: 8px; opacity: 0; transition: opacity .6s ease; }
+  .tiny-nomod.on { opacity: 1; }
+  .tiny-wheel { margin: 0; }
+  .tiny-wheel svg { display: block; width: 100%; max-width: 340px; margin: 0 auto; overflow: visible; }
+  .tiny-wheel figcaption { display: flex; justify-content: center; flex-wrap: wrap; gap: 4px 12px; margin-top: 6px; font-size: 11.5px; color: var(--muted); }
+  .tiny-wheel figcaption > span { display: inline-flex; align-items: center; gap: 5px; }
+  @media (prefers-reduced-motion: reduce) { .tiny-step, .tok, .tiny-nomod { transition: none !important; } }
+
   /* ---- how many bytes is one number */
   .bits-value { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; margin: 14px 0 8px; }
   .bits-label { color: var(--muted); font-size: 13px; }
@@ -264,6 +295,33 @@
   </div>
   <p class="teaser" data-t="p2a"></p>
   <div class="formula teaser"><u>b</u> = A · <b>s</b> + <i>e</i>   (mod q)</div>
+  <div class="card tiny teaser" id="tiny">
+    <h3 data-t="tiny.title"></h3>
+    <p data-t="tiny.help"></p>
+    <div class="ctl">
+      <label data-t="tiny.noise"></label>
+      <span class="seg" role="group" data-aria="tiny.noise" id="tiny-e"><button data-e="0">e = 0</button><button data-e="1">e = +1</button><button data-e="-1">e = −1</button><button data-e="2">e = +2</button></span>
+      <button class="btn" id="tiny-new" data-t="again"></button>
+      <button class="btn" id="tiny-replay" data-t="lwe.replay"></button>
+    </div>
+    <div class="tiny-grid">
+      <div class="tiny-left">
+        <div class="tiny-step" data-k="1"><span class="tiny-cap" data-t="tiny.make"></span>
+          <div class="tiny-eq"><span class="tok s" id="tk-s"></span><span class="op">×</span><span class="tok a" id="tk-a"></span><span class="op">+</span><span class="tok e" id="tk-e"></span><span class="op">=</span><span class="tok b" id="tk-b"></span></div>
+          <span class="tiny-note" id="tiny-pub"></span>
+        </div>
+        <div class="tiny-step" data-k="2"><span class="tiny-cap" id="tiny-attack"></span>
+          <div class="tiny-eq"><span class="tok b" id="tk-b2"></span><span class="op">×</span><span class="tok inv" id="tk-inv"></span><span class="op">=</span><span class="tok big" id="tk-prod"></span><span class="op">→</span><span class="tok g" id="tk-g"></span></div>
+          <span class="tiny-note" id="tiny-turns"></span>
+        </div>
+        <p class="verdict" id="tiny-verdict" aria-live="polite"></p>
+        <p class="tiny-nomod" id="tiny-nomod"></p>
+      </div>
+      <figure class="tiny-wheel"><svg id="tiny-svg" viewBox="0 0 300 300" role="img" data-aria="tiny.title"></svg>
+        <figcaption><span><i class="k st"></i><span data-t="tiny.secret"></span></span><span><i class="k r1"></i><span>b</span></span><span><i class="k gs"></i><span data-t="lwe.guess"></span></span></figcaption>
+      </figure>
+    </div>
+  </div>
   <p data-t="ps1"></p>
   <div class="card bits" id="bits">
     <h3 data-t="bits.title"></h3>
@@ -431,6 +489,35 @@ const T = {
     "In the standards each entry of A, s, e and b is not a number but a polynomial with 256 coefficients, so every tensor has a last dimension of 256. Every coefficient is a whole number mod q. There are no floats anywhere. **ML-KEM keeps each coefficient in a 2-byte integer (`u16`), ML-DSA in a 4-byte integer (`u32`).**",
     "표준에서 A, s, e, b의 각 원소는 숫자가 아니라 계수 256개짜리 다항식입니다. 그래서 모든 텐서의 마지막 차원이 256입니다. 계수는 전부 mod q의 정수이고 float는 어디에도 없습니다. **ML-KEM은 계수 하나를 2바이트 정수(`u16`)에, ML-DSA는 4바이트 정수(`u32`)에 담습니다.**",
     "喺標準入面，A、s、e、b 每個元素唔係一個數，而係有 256 個係數嘅多項式，所以每個張量最後一維都係 256。所有係數都係 mod q 嘅整數，完全冇用 float。**ML-KEM 每個係數用 2 位元組整數（`u16`）裝，ML-DSA 用 4 位元組整數（`u32`）。**"],
+  "tiny.title": ["The smallest version: one number", "가장 작은 버전: 숫자 하나로", "最細版本：得一個數"],
+  "tiny.help": [
+    "One secret s, one public number A, and a clock with 11 positions instead of ordinary numbers: after 10 comes 0 again. (11 is a prime number; real ML-KEM uses the prime 3329.) Pick the noise and watch the attacker try to find s.",
+    "비밀 숫자 s 하나, 공개 숫자 A 하나, 그리고 보통 숫자 대신 11칸짜리 시계를 씁니다. 10 다음은 다시 0으로 돌아옵니다. (11은 소수입니다. 실제 ML-KEM은 소수 3329를 씁니다.) 잡음을 고르고 공격자가 s를 찾으려는 과정을 지켜보세요.",
+    "一個秘密數 s、一個公開數 A，再用一個 11 格嘅時鐘代替普通數字：10 之後又返去 0。（11 係質數；真正嘅 ML-KEM 用質數 3329。）揀雜訊，睇攻擊者點樣搵 s。"],
+  "tiny.noise": ["Noise e", "잡음 e", "雜訊 e"],
+  "tiny.make": ["① Make the public b: secret × A, plus the noise", "① 공개값 b 만들기: 비밀 × A, 여기에 잡음을 더함", "① 整公開嘅 b：秘密 × A，再加雜訊"],
+  "tiny.pub": [
+    "{2} on the clock: {3} full turns, then {1}. Published: A = {0} and b = {1}. The secret s and the noise e stay hidden.",
+    "{2}을 시계에 놓으면 {3}바퀴 돌고 {1}에 멈춥니다. 공개: A = {0}, b = {1}. 비밀 s와 잡음 e는 숨겨 둡니다.",
+    "{2} 放上時鐘：轉 {3} 個圈之後停喺 {1}。公開：A = {0}、b = {1}。秘密 s 同雜訊 e 收埋。"],
+  "tiny.attack": [
+    "② The attacker works backwards from b to s. On this clock × {1} cancels × {0}, because {0} × {1} = {2} = {3} full turn(s) + 1, which is back where you started. So the attacker just multiplies b by {1}.",
+    "② 공격자는 b에서 거꾸로 s를 찾습니다. 이 시계에서 × {0}을 취소하는 수는 {1}입니다. {0} × {1} = {2} = {3}바퀴 + 1, 즉 제자리로 돌아오기 때문입니다. 그래서 b에 {1}만 곱하면 됩니다.",
+    "② 攻擊者由 b 倒推 s。喺呢個時鐘，× {1} 可以抵消 × {0}，因為 {0} × {1} = {2} = 轉 {3} 個圈 + 1，即係返原位。所以將 b 乘 {1} 就得。"],
+  "tiny.turns": ["{0} = {1} full turns of the clock + {2}", "{0} = 시계 {1}바퀴 + {2}칸", "{0} = 時鐘轉 {1} 個圈 + {2} 格"],
+  "tiny.secret": ["secret s", "비밀 s", "秘密 s"],
+  "tiny.ok": [
+    "e = 0: the attacker lands exactly on the secret {0}. Without noise there is nothing to hide behind.",
+    "e = 0: 공격자가 비밀 {0}에 정확히 도착합니다. 잡음이 없으면 숨을 곳이 없습니다.",
+    "e = 0：攻擊者準確落喺秘密 {0}。冇雜訊就冇地方匿。"],
+  "tiny.miss": [
+    "e = {0}: the noise was tiny, but it was multiplied by {1} too, so the answer moved {2} positions and landed on {3} instead of {4}.",
+    "e = {0}: 잡음은 아주 작았지만 그것까지 {1}배가 되어 답이 {2}칸 옮겨 갔고, {4} 대신 {3}에 떨어졌습니다.",
+    "e = {0}：雜訊好細，但佢都一齊乘咗 {1}，所以答案移咗 {2} 格，落喺 {3}，唔係 {4}。"],
+  "tiny.nomod": [
+    "Without the clock, b would be published as {0} itself, and rounding would remove the small noise: {0} ÷ {1} = {2}, which rounds to {3}. Going round the clock is what turns a small noise into a big miss. Real ML-KEM uses a clock of 3329 positions and does this with 768 numbers at once.",
+    "시계가 없다면 b는 {0} 그대로 공개되고, 반올림으로 작은 잡음을 걷어낼 수 있습니다: {0} ÷ {1} = {2}, 반올림하면 {3}. 작은 잡음을 큰 빗나감으로 바꾸는 것이 바로 이 '시계 돌기'입니다. 실제 ML-KEM은 3329칸 시계로 이걸 숫자 768개에 한꺼번에 합니다.",
+    "冇時鐘嘅話，b 會以 {0} 原樣公開，四捨五入就可以去走細雜訊：{0} ÷ {1} = {2}，四捨五入係 {3}。將細雜訊變成大偏差嘅，正正係「轉鐘」。真正嘅 ML-KEM 用 3329 格嘅時鐘，一次過對 768 個數咁做。"],
   "plain.title": ["The idea in one minute", "1분 만에 이해하기", "一分鐘明白個概念"],
   "plain.1h": ["1. Hide a secret in a sum", "1. 비밀을 계산 속에 숨긴다", "1. 將秘密收埋喺計算入面"],
   "plain.1": [
@@ -891,6 +978,163 @@ function drawSearch(size, play) {
   anim(1600, (x) => { expEl.textContent = String(Math.round(exp * x)); });
 }
 
+// ---- the smallest version: one number on a clock of 97
+const TQ = 11;
+let tiny = { A: 3, s: 4, e: 1 }, tinyRun = 0;
+/** 11 is prime, so every A can be undone. These four are undone by a number that
+ *  multiplies with them to 12 = one turn + 1, the easiest case to follow. */
+const TINY_A = [2, 3, 4, 6];
+const tinyInv = (a) => { for (let x = 1; x < TQ; x++) if (mod(a * x, TQ) === 1) return x; return 0; };
+function newTiny() { tiny.A = TINY_A[rnd(TINY_A.length)]; tiny.s = 1 + rnd(TQ - 1); }
+function tinyNumbers() {
+  const { A, s, e } = tiny;
+  const raw = A * s + e, b = mod(raw, TQ), iv = tinyInv(A), prod = b * iv, g = mod(prod, TQ);
+  return { A, s, e, raw, b, iv, prod, g, turns: Math.floor(prod / TQ), rawTurns: Math.floor(raw / TQ), shift: mod(e * iv, TQ) };
+}
+const tinySvg = () => document.getElementById("tiny-svg");
+function wheelBase() {
+  const svg = tinySvg(); const C = 150, R = 118;
+  let face = "";
+  for (let k = 0; k < TQ * 4; k++) {
+    const a = (k / (TQ * 4)) * Math.PI * 2 - Math.PI / 2, hour = k % 4 === 0;
+    const r1 = R - (hour ? 10 : 4), x1 = C + Math.cos(a) * r1, y1 = C + Math.sin(a) * r1, x2 = C + Math.cos(a) * R, y2 = C + Math.sin(a) * R;
+    face += `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="var(--line2)" stroke-width="${hour ? 2.2 : 1}"/>`;
+  }
+  for (let k = 0; k < TQ; k++) {
+    const [tx, ty] = wpos(k, R - 28);
+    face += `<text x="${tx.toFixed(1)}" y="${(ty + 6).toFixed(1)}" text-anchor="middle" font-size="15" font-weight="600" fill="var(--soft)" font-family="var(--sans)">${k === 0 ? "0" : k}</text>`;
+  }
+  svg.innerHTML =
+    `<circle cx="${C}" cy="${C}" r="${R}" fill="var(--well)" stroke="var(--line2)" stroke-width="2"/>` + face +
+    `<path id="tw-trail" fill="none" stroke-width="6" stroke-linecap="round" opacity=".55"/>` +
+    `<path id="tw-miss" fill="none" stroke="var(--red)" stroke-width="3" stroke-dasharray="5 4" stroke-linecap="round"/>` +
+    `<line id="tw-hand" x1="${C}" y1="${C}" x2="${C}" y2="${C - 70}" stroke="var(--amber)" stroke-width="5" stroke-linecap="round" opacity="0"/>` +
+    `<circle cx="${C}" cy="${C}" r="7" fill="var(--panel)" stroke="var(--line2)" stroke-width="2"/>` +
+    `<g id="tw-secret"></g><g id="tw-b"></g><g id="tw-g"></g>` +
+    `<circle id="tw-dot" r="8" fill="var(--amber)" opacity="0"/>` +
+    `<text id="tw-centre" x="${C}" y="${C + 44}" text-anchor="middle" font-size="22" font-weight="700" fill="var(--text)" font-family="var(--mono)"></text>` +
+    `<text id="tw-sub" x="${C}" y="${C + 62}" text-anchor="middle" font-size="10.5" fill="var(--muted)" font-family="var(--sans)"></text>`;
+}
+const wpos = (k, r = 118) => { const a = (k / TQ) * Math.PI * 2 - Math.PI / 2; return [150 + Math.cos(a) * r, 150 + Math.sin(a) * r]; };
+/** An arc along the rim from step `from` to step `to` (may go round several times; only the last turn is drawn). */
+function arcPath(from, to, r = 132) {
+  if (to - from >= TQ) from = to - TQ + 0.001;
+  const steps = Math.max(4, Math.ceil(Math.abs(to - from) * 12)); // smooth curve
+  let d = "";
+  for (let i = 0; i <= steps; i++) { const k = from + (to - from) * (i / steps); const [x, y] = wpos(k, r); d += (i ? "L" : "M") + x.toFixed(1) + " " + y.toFixed(1); }
+  return d;
+}
+function marker(id, k, color, label, shape) {
+  const g = document.getElementById(id); if (!g) return;
+  const [x, y] = wpos(k, 118), [lx, ly] = wpos(k, 148);
+  const mark = shape === "ring" ? `<circle cx="${x}" cy="${y}" r="9" fill="none" stroke="${color}" stroke-width="2.6"/>`
+    : shape === "diamond" ? `<rect x="${x - 6.5}" y="${y - 6.5}" width="13" height="13" fill="${color}" transform="rotate(45 ${x} ${y})"/>`
+    : `<circle cx="${x}" cy="${y}" r="6" fill="${color}"/>`;
+  g.innerHTML = mark + `<text x="${lx}" y="${ly + 4}" text-anchor="middle" font-size="12" font-weight="700" fill="${color}" font-family="var(--mono)">${label}</text>`;
+}
+async function drawTiny(play = true) {
+  const run = ++tinyRun, alive = () => run === tinyRun;
+  const n = tinyNumbers();
+  for (const b of document.querySelectorAll("[data-e]")) b.setAttribute("aria-pressed", Number(b.dataset.e) === n.e);
+  wheelBase();
+  const $ = (id) => document.getElementById(id);
+  const steps = Array.from(document.querySelectorAll(".tiny-step"));
+  const toks = ["tk-s", "tk-a", "tk-e", "tk-b", "tk-b2", "tk-inv", "tk-prod", "tk-g"].map($);
+  const set = (el, text, label) => { el.textContent = text; if (label !== undefined) el.dataset.l = label; };
+  set($("tk-s"), n.s, t("tiny.secret")); set($("tk-a"), n.A, "A"); set($("tk-e"), n.e >= 0 ? `+${n.e}` : `−${-n.e}`, "e");
+  set($("tk-b"), n.b, "b"); set($("tk-b2"), n.b, "b"); set($("tk-inv"), n.iv, `÷${n.A}`); set($("tk-prod"), n.prod, ""); set($("tk-g"), n.g, t("lwe.guess"));
+  $("tiny-pub").textContent = t("tiny.pub", String(n.A), String(n.b), String(n.raw), String(n.rawTurns));
+  $("tiny-attack").textContent = t("tiny.attack", String(n.A), String(n.iv), String(n.A * n.iv), String(Math.floor((n.A * n.iv) / TQ)));
+  const right = n.g === n.s;
+  const verdict = $("tiny-verdict"), nomod = $("tiny-nomod");
+  const trail = $("tw-trail"), miss = $("tw-miss"), dot = $("tw-dot"), centre = $("tw-centre"), sub = $("tw-sub"), hand = $("tw-hand");
+  const point = (k, color) => {
+    const [px, py] = wpos(k); dot.setAttribute("cx", px); dot.setAttribute("cy", py);
+    const [hx, hy] = wpos(k, 78); hand.setAttribute("x2", hx); hand.setAttribute("y2", hy);
+    if (color) { dot.setAttribute("fill", color); hand.setAttribute("stroke", color); }
+    dot.setAttribute("opacity", "1"); hand.setAttribute("opacity", ".9");
+  };
+  const ratio = n.raw / n.A, rounded = Math.round(ratio);
+  const end = () => {
+    toks.forEach((el) => el.classList.add("in"));
+    steps.forEach((el) => el.classList.add("on"));
+    steps[1].classList.toggle("ok", right); steps[1].classList.toggle("no", !right);
+    $("tk-g").classList.toggle("ok", right); $("tk-g").classList.toggle("no", !right);
+    $("tiny-turns").textContent = t("tiny.turns", String(n.prod), String(n.turns), String(n.g));
+    marker("tw-secret", n.s, css("--mint"), n.s, "ring");
+    marker("tw-b", n.b, css("--blue"), n.b, "dot");
+    marker("tw-g", n.g, right ? css("--mint") : css("--red"), n.g, "diamond");
+    trail.setAttribute("stroke", css("--amber")); trail.setAttribute("d", arcPath(Math.max(0, n.prod - 6), Math.max(0.01, n.prod)));
+    if (!right) { const a = n.s, z = n.s + n.shift <= n.s + TQ / 2 ? n.s + n.shift : n.s + n.shift - TQ; miss.setAttribute("d", arcPath(Math.min(a, z), Math.max(a, z), 100)); } else miss.setAttribute("d", "");
+    point(n.g, right ? css("--mint") : css("--red"));
+    centre.textContent = String(n.g); centre.setAttribute("fill", right ? css("--mint") : css("--red"));
+    sub.textContent = right ? "= s ✓" : `≠ s (${n.s})`;
+    verdict.className = "verdict " + (right ? "bad" : "good");
+    verdict.textContent = right ? t("tiny.ok", String(n.s)) : t("tiny.miss", n.e > 0 ? `+${n.e}` : `−${-n.e}`, String(n.iv), String(n.shift), String(n.g), String(n.s));
+    nomod.textContent = t("tiny.nomod", String(n.raw), String(n.A), ratio.toFixed(2), String(rounded));
+    nomod.classList.add("on");
+  };
+  if (!play || still()) { end(); return; }
+
+  // reset
+  toks.forEach((el) => el.classList.remove("in", "ok", "no"));
+  steps.forEach((el) => el.classList.remove("on", "ok", "no"));
+  verdict.textContent = ""; verdict.className = "verdict"; nomod.classList.remove("on");
+  $("tiny-turns").textContent = "";
+  centre.textContent = ""; sub.textContent = "";
+  await sleep(200); if (!alive()) return;
+
+  // ① s × A + e = b: the tokens pop in, a blue dot walks out to b
+  steps[0].classList.add("on");
+  for (const id of ["tk-s", "tk-a", "tk-e"]) { $(id).classList.add("in"); await sleep(230); if (!alive()) return; }
+  marker("tw-secret", n.s, css("--mint"), n.s, "ring");
+  trail.setAttribute("stroke", css("--blue"));
+  const pub = $("tiny-pub"), pubText = pub.textContent;
+  await anim(1700, (x) => {
+    const k = n.raw * x;
+    point(k, css("--blue"));
+    trail.setAttribute("d", arcPath(Math.max(0, k - 6), Math.max(0.01, k)));
+    centre.textContent = String(Math.round(k)); centre.setAttribute("fill", css("--blue"));
+    sub.textContent = t("tiny.turns", String(Math.round(k)), String(Math.floor(k / TQ)), String(mod(Math.round(k), TQ)));
+    pub.textContent = sub.textContent;
+  }, (x) => (x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2)); if (!alive()) return;
+  pub.textContent = pubText;
+  centre.textContent = String(n.b);
+  $("tk-b").classList.add("in"); pop($("tk-b"));
+  marker("tw-b", n.b, css("--blue"), n.b, "dot");
+  sub.textContent = "b";
+  await sleep(650); if (!alive()) return;
+
+  // ② b × A⁻¹: the amber dot spins round the clock, counting turns, and lands
+  steps[1].classList.add("on");
+  for (const id of ["tk-b2", "tk-inv"]) { $(id).classList.add("in"); await sleep(260); if (!alive()) return; }
+  $("tk-prod").classList.add("in");
+  trail.setAttribute("stroke", css("--amber"));
+  const turnsEl = $("tiny-turns");
+  await anim(2300, (x) => {
+    const k = n.prod * x;
+    point(k, css("--amber"));
+    trail.setAttribute("d", arcPath(Math.max(0, k - 6), Math.max(0.01, k)));
+    $("tk-prod").textContent = String(Math.round(k));
+    centre.textContent = String(mod(Math.round(k), TQ)); centre.setAttribute("fill", css("--amber"));
+    sub.textContent = t("tiny.turns", String(Math.round(k)), String(Math.floor(k / TQ)), String(mod(Math.round(k), TQ)));
+    turnsEl.textContent = sub.textContent;
+  }, (x) => (x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2)); if (!alive()) return;
+  sub.textContent = "";
+  $("tk-g").classList.add("in", right ? "ok" : "no"); pop($("tk-g"));
+  marker("tw-g", n.g, right ? css("--mint") : css("--red"), n.g, "diamond");
+  steps[1].classList.add(right ? "ok" : "no");
+  if (!right) {
+    pop(steps[1], "shake");
+    // the miss: a dashed arc from the secret to where the attacker landed
+    const a = n.s, z = n.s + n.shift <= n.s + TQ / 2 ? n.s + n.shift : n.s + n.shift - TQ;
+    await anim(700, (x) => miss.setAttribute("d", arcPath(a, a + (z - a) * x, 100))); if (!alive()) return;
+  }
+  await sleep(250); if (!alive()) return;
+  end();
+  pop(verdict, "fadein");
+}
+
 // ---- how many bytes is one number
 const BITS = [
   { type: "u16", bytes: 2, q: 3329, used: 12, wire: { w: 12, k: 2, key: "bits.wire.kem" } },
@@ -1104,7 +1348,7 @@ function applyLang() {
   document.getElementById("split").innerHTML =
     `<tr><th>${esc(t("th.crate"))}</th><th>${esc(t("th.project"))}</th></tr>` +
     SPLIT.map(([a, b]) => `<tr><td>${esc(a[lang])}</td><td>${esc(b[lang])}</td></tr>`).join("");
-  drawLwe(false); drawKem(); drawShapes(); drawBits(false);
+  drawLwe(false); drawKem(); drawShapes(); drawBits(false); drawTiny(false);
 }
 function detectLang() {
   const hash = location.hash.slice(1);
@@ -1132,6 +1376,9 @@ document.getElementById("noise").addEventListener("input", () => {
 });
 document.getElementById("lwe-new").addEventListener("click", () => { newLwe(); drawLwe(true); });
 document.getElementById("lwe-replay").addEventListener("click", () => drawLwe(true));
+for (const b of document.querySelectorAll("[data-e]")) b.addEventListener("click", () => { tiny.e = Number(b.dataset.e); drawTiny(true); });
+document.getElementById("tiny-new").addEventListener("click", () => { newTiny(); drawTiny(true); });
+document.getElementById("tiny-replay").addEventListener("click", () => drawTiny(true));
 for (const b of document.querySelectorAll("[data-bits]")) b.addEventListener("click", () => { bitsIndex = Number(b.dataset.bits); newBits(); drawBits(true); });
 document.getElementById("bits-new").addEventListener("click", () => { newBits(); drawBits(true); });
 // Play each demo the first time it scrolls into view; redraw the plane on resize.
@@ -1141,11 +1388,13 @@ if ("IntersectionObserver" in window) {
       if (!e.isIntersecting) continue;
       seen.unobserve(e.target);
       if (e.target.id === "plain") e.target.classList.add("in");
+      else if (e.target.id === "tiny") drawTiny(true);
       else if (e.target.id === "bits") drawBits(true); else drawLwe(true);
     }
   }, { threshold: 0.35 });
   seen.observe(document.getElementById("bits"));
   seen.observe(document.getElementById("plain"));
+  seen.observe(document.getElementById("tiny"));
   seen.observe(document.getElementById("lwe-plane").closest(".card"));
 }
 new ResizeObserver(() => { if (lweState) planeDraw({ rows: [1, 1, 1], secret: 1, guess: 1, pulse: 1, arrow: 1, focus: -1 }); }).observe(document.getElementById("lwe-plane"));
