@@ -19,7 +19,6 @@ use serde_json::{json, Value};
 
 fn server_bin() -> PathBuf {
     static BUILD: Once = Once::new();
-    let path = pq_cli::sibling_server_binary();
     BUILD.call_once(|| {
         // `cargo test -p pq-cli` does not build the server binary by itself.
         let status = Command::new(env!("CARGO"))
@@ -28,6 +27,8 @@ fn server_bin() -> PathBuf {
             .expect("run cargo build");
         assert!(status.success(), "building pq-mcp failed");
     });
+    // Looked up after the build: on a fresh checkout it does not exist before.
+    let path = pq_cli::sibling_server_binary();
     assert!(
         path.is_file(),
         "server binary not found at {}",
