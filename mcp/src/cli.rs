@@ -118,19 +118,31 @@ fn pq_options(store: &Store, args: &PqArgs) -> anyhow::Result<PqOptions> {
     })
 }
 
+/// The log filter for `PQ_MCP_LOG` (default: warnings, plus this crate at
+/// info).
+///
+/// The MCP library logs whole messages below info, and a message can carry a
+/// mnemonic (export, import). So every directive aimed at that library or one
+/// of its modules is dropped, and the library is pinned at info: a more
+/// specific target such as `rmcp::service=trace` would otherwise win.
+fn log_filter(requested: Option<&str>) -> tracing_subscriber::EnvFilter {
+    let kept: Vec<&str> = requested
+        .unwrap_or("warn,pq_mcp=info")
+        .split(',')
+        .map(str::trim)
+        .filter(|directive| !directive.is_empty() && !directive.starts_with("rmcp"))
+        .collect();
+    tracing_subscriber::EnvFilter::try_new(kept.join(","))
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn,pq_mcp=info"))
+        .add_directive("rmcp=info".parse().expect("a valid log directive"))
+}
+
 #[tokio::main]
 pub async fn run() -> anyhow::Result<()> {
     // Logs go to stderr: on stdio, stdout belongs to JSON-RPC.
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_env("PQ_MCP_LOG")
-                .unwrap_or_else(|_| "warn,pq_mcp=info".into())
-                // The MCP library logs whole messages below info, and a
-                // message can carry a mnemonic (export, import). Whatever
-                // PQ_MCP_LOG asks for, that library stays at info.
-                .add_directive("rmcp=info".parse().expect("a valid log directive")),
-        )
+        .with_env_filter(log_filter(std::env::var("PQ_MCP_LOG").ok().as_deref()))
         .init();
 
     let cli = Cli::parse();

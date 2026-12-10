@@ -52,6 +52,18 @@ impl Session {
 
 #[test]
 fn no_secret_in_tool_output_or_logs() {
+    // Every way of asking for the MCP library's message dumps must fail.
+    for log in [
+        "trace",
+        "rmcp=trace",
+        "rmcp::service=trace",
+        "warn,rmcp::service=trace,rmcp=trace",
+    ] {
+        no_secret_with_log_setting(log);
+    }
+}
+
+fn no_secret_with_log_setting(log_setting: &str) {
     let tmp = tempfile::tempdir().unwrap();
     // Create the server's channel identity, so its seed can be searched for.
     let made = Command::new(BIN)
@@ -67,7 +79,7 @@ fn no_secret_in_tool_output_or_logs() {
     let mut child = Command::new(BIN)
         .arg("--data-dir")
         .arg(tmp.path())
-        .env("PQ_MCP_LOG", "trace")
+        .env("PQ_MCP_LOG", log_setting)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(std::fs::File::create(&log_path).unwrap())
