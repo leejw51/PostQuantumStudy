@@ -304,4 +304,3 @@ Left open, known:
 - The secrets check misses some key shapes (AWS, GitHub, bare assignments).
 - Phone width: the transports table, the architecture diagram at tablet
   width, and the icon-only top menu on touch devices.
-- A few stale lines in SECURITY.md and SPEC.md about loopback and five demos.
