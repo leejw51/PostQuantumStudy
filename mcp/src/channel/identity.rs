@@ -1,7 +1,7 @@
 //! Hybrid identity: Ed25519 + ML-DSA-65. A signature is valid only if BOTH
 //! halves verify, so forging one needs a break of both schemes.
 
-use ed25519_dalek::{Signer as _, Verifier as _};
+use ed25519_dalek::Signer as _;
 use ml_dsa::{
     signature::{Keypair, Signer, Verifier},
     EncodedVerifyingKey, MlDsa65, Signature, SigningKey, VerifyingKey,
@@ -100,6 +100,19 @@ impl HybridPublicKey {
         let ed25519 = c.array::<ED25519_PK_LEN>("hybrid public key")?;
         let mldsa = Box::new(c.array::<MLDSA65_PK_LEN>("hybrid public key")?);
         c.finish("hybrid public key has trailing bytes")?;
+        // The fingerprint is a hash of these bytes, so each key must have
+        // exactly one encoding (Abelian ASA-2026-001). Ed25519 decompression
+        // accepts y >= p and a few other aliases; re-encode and compare, and
+        // refuse small-order points. The ML-DSA-65 half is rho (any 32 bytes)
+        // and t1 packed in 10 bits per coefficient with every pattern in
+        // range, so its fixed-length encoding is already unique.
+        let point = ed25519_dalek::VerifyingKey::from_bytes(&ed25519)
+            .map_err(|_| ChannelError::InvalidKey("Ed25519 public key"))?;
+        if point.is_weak() || point.to_edwards().compress().to_bytes() != ed25519 {
+            return Err(ChannelError::InvalidKey(
+                "non-canonical or small-order Ed25519 public key",
+            ));
+        }
         Ok(Self { ed25519, mldsa })
     }
 
@@ -127,7 +140,9 @@ impl HybridPublicKey {
             .map_err(|_| ChannelError::BadSignature("Ed25519"))?;
         // Evaluate both halves before deciding, so the outcome does not reveal
         // which half an attacker got right first.
-        let ed_ok = ed_key.verify(&input, &ed_sig).is_ok();
+        // verify_strict: also refuses non-canonical R and small-order points,
+        // so a signature has one accepted encoding.
+        let ed_ok = ed_key.verify_strict(&input, &ed_sig).is_ok();
 
         let enc = EncodedVerifyingKey::<MlDsa65>::try_from(&self.mldsa[..])
             .map_err(|_| ChannelError::InvalidKey("ML-DSA-65 public key"))?;

@@ -48,6 +48,13 @@ impl ClientHello {
         let version = c.u8("ClientHello version")?;
         let n = usize::from(c.u8("ClientHello suite count")?);
         let suites = c.take(n, "ClientHello suites")?.to_vec();
+        // Canonical form: strictly ascending, so no duplicates and one byte
+        // string per set of suites.
+        if !suites.windows(2).all(|w| w[0] < w[1]) {
+            return Err(ChannelError::Malformed(
+                "ClientHello suites are not in canonical order",
+            ));
+        }
         let x25519_pk = c.array("ClientHello X25519 key")?;
         let kem_len = c.u16("ClientHello ML-KEM key length")?;
         let mlkem_pk = c.take(kem_len, "ClientHello ML-KEM key")?.to_vec();
@@ -161,10 +168,27 @@ fn derive_keys(
     }
 }
 
+/// Is this the one canonical encoding of an X25519 public key?
+///
+/// X25519 (RFC 7748) masks bit 255 and reduces the rest mod p = 2^255 - 19,
+/// so every key has a second encoding with the top bit set, and the 19
+/// values p..2^255-1 alias 0..18. All of them give the same shared secret.
+/// Accepting them would let one logical key appear under several byte
+/// strings (the bug class of Abelian ASA-2026-001), so they are refused.
+/// The input is public; no secret-dependent branching happens here.
+pub fn x25519_is_canonical(pk: &[u8; X25519_LEN]) -> bool {
+    let top_bit_clear = pk[31] & 0x80 == 0;
+    let at_least_p = pk[31] == 0x7f && pk[1..31].iter().all(|b| *b == 0xff) && pk[0] >= 0xed;
+    top_bit_clear && !at_least_p
+}
+
 fn x25519_shared(
     secret: &x25519_dalek::StaticSecret,
     peer: &[u8; X25519_LEN],
 ) -> Result<x25519_dalek::SharedSecret, ChannelError> {
+    if !x25519_is_canonical(peer) {
+        return Err(ChannelError::InvalidKey("non-canonical X25519 public key"));
+    }
     let shared = secret.diffie_hellman(&x25519_dalek::PublicKey::from(*peer));
     // A low-order peer key forces an all-zero secret; refuse it.
     if !shared.was_contributory() {
@@ -235,6 +259,9 @@ impl ClientHandshake {
             return Err(ChannelError::Downgrade {
                 offered: vec![sh.suite],
             });
+        }
+        if !x25519_is_canonical(&sh.x25519_pk) {
+            return Err(ChannelError::InvalidKey("non-canonical X25519 public key"));
         }
         let server_pk = HybridPublicKey::decode(&sh.server_pk)?;
         if let ServerPin::Fingerprint(expected) = pin {

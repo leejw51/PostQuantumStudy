@@ -131,6 +131,8 @@ impl<'a> Cursor<'a> {
 }
 
 #[cfg(test)]
+mod tests_canonical;
+#[cfg(test)]
 mod tests_handshake;
 #[cfg(test)]
 mod tests_record;

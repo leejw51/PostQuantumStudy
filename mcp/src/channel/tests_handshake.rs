@@ -206,7 +206,7 @@ fn tampered_transcript_rejected() {
     ));
     let hs = ClientHandshake::start().unwrap();
     let mut ch = ClientHello::decode(hs.hello_bytes()).unwrap();
-    ch.suites.push(SUITE_X25519_ONLY);
+    ch.suites.insert(0, SUITE_X25519_ONLY);
     let (sh, _) = server_respond(&ch.encode(), &server).unwrap();
     assert!(matches!(
         hs.finish(&sh, &pin(&server)),
