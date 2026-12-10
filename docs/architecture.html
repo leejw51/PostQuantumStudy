@@ -324,7 +324,7 @@ const NODES = {
     where: ["`mcp/src/channel/` (handshake.rs, record.rs, identity.rs, io.rs)", "`mcp/src/channel/` (handshake.rs, record.rs, identity.rs, io.rs)", "`mcp/src/channel/`（handshake.rs、record.rs、identity.rs、io.rs）"],
     sec: ["The only transport that stays secret if X25519 is broken later. An attacker needs to break both halves.", "나중에 X25519가 깨져도 비밀이 유지되는 유일한 전송 방식입니다. 공격자는 양쪽을 모두 깨야 합니다.", "就算 X25519 遲啲被破解都仲保密嘅唯一傳輸方式。攻擊者要兩邊都破解先得。"] },
   mcp: { x: 50, y: 432, w: 650, h: 58, t: ["MCP layer", "MCP 계층", "MCP 層"], s: ["rmcp SDK", "rmcp SDK", "rmcp SDK"],
-    what: ["Tools (15), resources, prompts, completion, logging, progress, pagination. The same server object behind all three transports.", "도구 15개, 리소스, 프롬프트, 자동완성, 로깅, 진행 상황, 페이지네이션. 세 전송 방식 모두 뒤에는 같은 서버 객체가 있습니다.", "工具 15 個、資源、提示、自動完成、日誌、進度、分頁。三種傳輸方式背後都係同一個伺服器物件。"],
+    what: ["Tools (15), resources, prompts, completion, logging, progress, pagination. The same server object behind all three transports.", "도구 15개, 리소스, 프롬프트, 자동완성, 로깅, 진행 상황, 페이지네이션. 세 전송 방식 모두 같은 서버 객체를 씁니다.", "工具 15 個、資源、提示詞、自動完成、日誌、進度、分頁。三種傳輸方式背後都係同一個伺服器物件。"],
     where: ["`mcp/src/server.rs`", "`mcp/src/server.rs`", "`mcp/src/server.rs`"],
     sec: ["The library is held at log level info: below that it logs whole messages, which could include a mnemonic.", "라이브러리 로그 수준을 info로 고정합니다. 그 아래에서는 메시지 전체를 기록해 니모닉이 들어갈 수 있기 때문입니다.", "函式庫嘅日誌級別固定喺 info：再低就會記錄成個訊息，入面可能有助記詞。"] },
   wallet: { x: 510, y: 520, w: 190, h: 58, t: ["Wallet", "지갑", "錢包"], s: ["ML-DSA-87", "ML-DSA-87", "ML-DSA-87"],
@@ -442,7 +442,7 @@ const FLOWS = [
         ["A stable path, so the registration keeps working after the build folder is cleaned.", "빌드 폴더를 지워도 등록이 유지되도록 고정된 경로에 둡니다.", "用固定路徑，清咗編譯資料夾之後登記都仲有效。"]],
       ["p", "c", ["claude mcp add pqmcp -- …/pqmcp stdio", "claude mcp add pqmcp -- …/pqmcp stdio", "claude mcp add pqmcp -- …/pqmcp stdio"],
         ["Registration goes through Claude Code's own command. No configuration file is edited by hand.", "등록은 Claude Code 자체 명령으로 합니다. 설정 파일을 직접 고치지 않습니다.", "用 Claude Code 自己嘅指令登記，唔會手改設定檔。"]],
-      ["p", "u", ["prints sample prompts", "샘플 프롬프트 출력", "印出示範提示"],
+      ["p", "u", ["prints sample prompts", "샘플 프롬프트 출력", "印出示範提示詞"],
         ["For example: “Create a post-quantum wallet called alice”, “Sign the message … with alice”, “Verify that signature”.", "예: “alice라는 양자내성 지갑을 만들어 줘”, “alice로 … 메시지에 서명해 줘”, “그 서명을 검증해 줘”.", "例如：「開一個叫 alice 嘅後量子錢包」、「用 alice 簽 … 呢個訊息」、「驗證嗰個簽名」。"]],
       ["u", "c", ["ask in plain words", "평소 말로 요청", "用平常說話叫佢做"],
         ["Start `claude`, check `/mcp`, then just ask.", "`claude`를 시작하고 `/mcp`로 확인한 뒤 그냥 요청하면 됩니다.", "開 `claude`，用 `/mcp` 睇下，之後直接問。"]],
@@ -455,13 +455,13 @@ const FLOWS = [
 const TREE = [
   ["mcp/", ["the server: pqmcp", "서버: pqmcp", "伺服器：pqmcp"], [
     ["src/cli.rs", ["Command line: stdio, http, pq, serve, install, guide.", "명령줄: stdio, http, pq, serve, install, guide.", "指令列：stdio、http、pq、serve、install、guide。"]],
-    ["src/server.rs", ["The MCP tools, resources and prompts.", "MCP 도구, 리소스, 프롬프트.", "MCP 工具、資源同提示。"]],
+    ["src/server.rs", ["The MCP tools, resources and prompts.", "MCP 도구, 리소스, 프롬프트.", "MCP 工具、資源同提示詞。"]],
     ["src/wallet.rs", ["Mnemonic to ML-DSA-87 keys, wallet index, sign, verify.", "니모닉에서 ML-DSA-87 키로, 지갑 인덱스, 서명, 검증.", "助記詞變 ML-DSA-87 鑰匙、錢包索引、簽署、驗證。"]],
     ["src/envelope.rs", ["Hybrid envelope: secp256k1 ECDH + ML-KEM-1024.", "하이브리드 봉투: secp256k1 ECDH + ML-KEM-1024.", "混合信封：secp256k1 ECDH + ML-KEM-1024。"]],
     ["src/channel/", ["The post-quantum channel: handshake, record layer, identity.", "양자내성 채널: 핸드셰이크, 레코드 계층, 신원.", "後量子通道：握手、記錄層、身份。"]],
     ["src/attacks.rs", ["The attack demos behind crack_run.", "crack_run 뒤의 공격 데모.", "crack_run 背後嘅攻擊示範。"]],
     ["src/store.rs", ["Wallet and identity files in ~/.postquantumstudy.", "~/.postquantumstudy의 지갑과 신원 파일.", "~/.postquantumstudy 入面嘅錢包同身份檔案。"]],
-    ["src/install.rs", ["Registers the program with Claude Code, prints sample prompts.", "프로그램을 Claude Code에 등록하고 샘플 프롬프트를 출력.", "將程式登記落 Claude Code，印出示範提示。"]],
+    ["src/install.rs", ["Registers the program with Claude Code, prints sample prompts.", "프로그램을 Claude Code에 등록하고 샘플 프롬프트를 출력.", "將程式登記落 Claude Code，印出示範提示詞。"]],
     ["tests/", ["Install test and the search for leaked secrets.", "설치 테스트와 비밀 값 누출 검사.", "安裝測試同洩漏秘密嘅搜查。"]],
   ]],
   ["cli/", ["the test client: pq-cli", "테스트 클라이언트: pq-cli", "測試客戶端：pq-cli"], [

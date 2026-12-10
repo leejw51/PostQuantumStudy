@@ -211,7 +211,7 @@ pub const DICT: &[(&str, &str, &str, &str)] = &[
     ("k.remote", "You opened this page from another machine. The command above only works if port {0} of this server is reachable from the machine where Claude Code runs.", "이 페이지를 다른 컴퓨터에서 열었습니다. 위 명령은 Claude Code가 실행되는 컴퓨터에서 이 서버의 {0}번 포트에 접속할 수 있어야 동작합니다.", "你係喺第二部機開呢頁。上面嘅指令要喺行 Claude Code 嗰部機連到呢個伺服器嘅 {0} 埠先用得。"),
     ("k.s2", "Start Claude Code and check", "Claude Code 시작과 확인", "開 Claude Code 再檢查"),
     ("k.s2.d", "Start it, then type /mcp. You should see pqmcp-web listed as connected.", "시작한 뒤 /mcp를 입력하세요. pqmcp-web이 연결된 것으로 표시되어야 합니다.", "開咗之後打 /mcp。應該見到 pqmcp-web 顯示已連接。"),
-    ("k.s3", "Try these prompts", "이 프롬프트를 써 보세요", "試下呢啲提示"),
+    ("k.s3", "Try these prompts", "이 프롬프트를 써 보세요", "試下呢啲提示詞"),
     ("k.s3.d", "Copy one, paste it into Claude Code. They go in order: wallet, second wallet, sign, verify, envelope, attacks.", "하나를 복사해 Claude Code에 붙여 넣으세요. 순서는 지갑, 두 번째 지갑, 서명, 검증, 봉투, 공격입니다.", "複製一個，貼入 Claude Code。次序係：錢包、第二個錢包、簽署、驗證、信封、攻擊。"),
     ("k.p1", "Create a post-quantum wallet called alice and show me its address.", "alice라는 양자내성 지갑을 만들고 주소를 보여 줘.", "開一個叫 alice 嘅後量子錢包，話我知個地址。"),
     ("k.p2", "Create the second wallet of alice's mnemonic (wallet index 1) and call it alice-2.", "alice의 니모닉으로 두 번째 지갑(지갑 인덱스 1)을 만들고 이름은 alice-2로 해 줘.", "用 alice 嘅助記詞開第二個錢包（錢包索引 1），叫佢 alice-2。"),
