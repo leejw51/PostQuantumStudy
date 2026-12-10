@@ -3,3 +3,11 @@ web/frontend/dist/
 web/frontend/target/
 .DS_Store
 .run/
+# Never commit credentials.
+.env
+.env.*
+*.pem
+*.key
+*.p12
+secrets.*
+!mcp/tests/secrets.rs

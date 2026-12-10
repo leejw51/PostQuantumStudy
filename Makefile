@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install uninstall start stop end status mcp cli build test check fmt demo crack selftest serve web web-build web-autotest assets clean
+.PHONY: help hooks install uninstall start stop end status mcp cli build test check fmt demo crack selftest serve web web-build web-autotest assets clean
 
 CHROME ?= /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
 
@@ -107,6 +107,9 @@ mcp: build ## Run only the MCP server, in the foreground: HTTP :8787/mcp and PQ 
 cli: build ## Chat with a model that uses the MCP tools (XAI_API_KEY, ANTHROPIC_API_KEY, OPENAI_API_KEY or MUSE_API_KEY)
 	@target/debug/pq-cli chat $(ARGS)
 
+hooks: ## Install the git pre-commit hook that refuses API keys
+	@printf '#!/bin/sh\nexec scripts/check-secrets.sh\n' > .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit && echo "installed .git/hooks/pre-commit"
+
 build: ## Build server, CLI and web backend
 	cargo build --workspace
 
@@ -115,6 +118,7 @@ test: ## Run every Rust test (unit + end to end against the real binaries, and t
 	cd web/frontend && cargo test
 
 check: ## Quality gates: fmt, clippy -D warnings, tests
+	scripts/check-secrets.sh --all
 	cargo fmt --all --check
 	cd web/frontend && cargo fmt --check
 	cargo clippy --workspace --all-targets -- -D warnings
