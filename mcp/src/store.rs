@@ -288,7 +288,15 @@ fn restrict(path: &Path, mode: u32) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(path, fs::Permissions::from_mode(mode));
+        // Tighten only: take bits away, never add any. A directory its owner
+        // made read-only stays read-only.
+        if let Ok(meta) = fs::metadata(path) {
+            let current = meta.permissions().mode() & 0o777;
+            let wanted = current & mode;
+            if wanted != current {
+                let _ = fs::set_permissions(path, fs::Permissions::from_mode(wanted));
+            }
+        }
     }
     #[cfg(not(unix))]
     let _ = (path, mode);

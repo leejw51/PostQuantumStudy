@@ -31,6 +31,27 @@ pub async fn serve_stdio(app: Arc<App>) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// A JSON-RPC error to send in place of a reply that does not fit in a frame.
+fn oversized_reply(line: &str) -> String {
+    let id = serde_json::from_str::<serde_json::Value>(line)
+        .ok()
+        .and_then(|message| message.get("id").cloned())
+        .unwrap_or(serde_json::Value::Null);
+    serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": {
+            "code": -32603,
+            "message": format!(
+                "the reply is {} bytes, more than one frame of the PQ channel can carry ({} bytes); ask for less",
+                line.len(),
+                crate::channel::record::MAX_PLAINTEXT
+            ),
+        },
+    })
+    .to_string()
+}
+
 /// Build the HTTP router: `POST/GET/DELETE /mcp` and `GET /health`.
 ///
 /// Sessions (`Mcp-Session-Id`) are kept for clients on protocol 2025-11-25
@@ -219,6 +240,13 @@ where
                 if line.is_empty() {
                     continue;
                 }
+                // A reply too big for one frame cannot be sent. Tell the
+                // client so, under the same id, and keep the session.
+                let line = if line.len() > crate::channel::record::MAX_PLAINTEXT {
+                    oversized_reply(&line)
+                } else {
+                    line
+                };
                 if let Err(e) = writer.lock().await.send(line.as_bytes()).await {
                     closed.cancel();
                     return Err(e);
@@ -267,7 +295,7 @@ mod tests {
     /// A reply too large for one frame cannot be delivered. The session must
     /// end, not stay half open with the client waiting for an answer.
     #[tokio::test]
-    async fn a_reply_over_the_frame_limit_ends_the_session() {
+    async fn a_reply_over_the_frame_limit_becomes_an_error_the_client_can_read() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path()).unwrap();
         store
@@ -340,21 +368,39 @@ mod tests {
             })))
             .await
             .unwrap();
-        // No frame arrives for id 3: the connection closes instead.
-        let end = tokio::time::timeout(WAIT, reader.recv())
+        // The reply does not fit in a frame. The client is told so, under
+        // the id of its request, and the session goes on.
+        let answer = tokio::time::timeout(WAIT, reader.recv())
             .await
-            .expect("the session must end, not hang");
-        assert!(matches!(end, Ok(None) | Err(_)), "got a frame: {end:?}");
-        // The server side has finished too, and says why.
-        let outcome = tokio::time::timeout(WAIT, server)
-            .await
-            .expect("the server task must finish")
-            .unwrap();
-        let reason = outcome.err().map(|e| e.to_string()).unwrap_or_default();
+            .expect("an answer must arrive, not a hang")
+            .expect("the session must stay open")
+            .expect("a frame, not end of stream");
+        let answer: Value = serde_json::from_slice(&answer).unwrap();
+        assert_eq!(answer["id"], 3, "{answer}");
+        assert_eq!(answer["error"]["code"], -32603);
         assert!(
-            reason.contains("could not be sent") && reason.contains("exceeds the limit"),
-            "{reason:?}"
+            answer["error"]["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("more than one frame")),
+            "{answer}"
         );
+        // Still usable afterwards.
+        writer
+            .send(&send(json!({
+                "jsonrpc": "2.0", "id": 4, "method": "tools/call",
+                "params": { "name": "wallet_list", "arguments": {} },
+            })))
+            .await
+            .unwrap();
+        let again = tokio::time::timeout(WAIT, reader.recv())
+            .await
+            .expect("answered in time")
+            .unwrap()
+            .unwrap();
+        assert!(String::from_utf8_lossy(&again).contains("alice"));
+        drop(writer);
+        drop(reader);
+        let _ = tokio::time::timeout(WAIT, server).await;
     }
 
     /// The web backend opens one HTTP session per request. Each one must be
@@ -367,7 +413,7 @@ mod tests {
         let url = format!("http://{}/mcp", listener.local_addr().unwrap());
         let ct = CancellationToken::new();
         let server = tokio::spawn(serve_http(listener, app.clone(), None, ct.clone()));
-        let http = reqwest::Client::new();
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
         let post = |session: Option<String>, body: Value| {
             let mut request = http
                 .post(&url)
