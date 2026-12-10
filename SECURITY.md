@@ -122,7 +122,13 @@ secret-dependent branch was introduced.
 
 `pq-web` is a local testing tool, not a hardened service.
 
-- It binds to loopback by default and refuses requests whose `Host` is not a
+- **`make start` listens on 0.0.0.0** (for testing from another machine)
+  with no login and no token. Anyone who can reach ports 8080, 8787 or 8788
+  can use every tool, including `wallet_export_mnemonic`, and 8080 and 8787
+  are plaintext HTTP. Use it on a trusted network or over Tailscale, or run
+  `make start BIND=127.0.0.1`. In this mode the web console's ABEL-003 check
+  reports NOT DEFENDED, which is correct.
+- Run directly, `pq-web` binds to loopback and refuses requests whose `Host` is not a
   loopback name (DNS rebinding) or whose `Origin` is another site (a foreign
   page calling the API). Tested in `web/tests/api.rs`.
 - It has no login. Any local user or process that can reach the port can use
@@ -151,7 +157,9 @@ tries each against the running server. ABEL-001 is the section above.
 | ABEL-003 | RPC with no authentication and no bind restriction | listeners bind to loopback by default; HTTP refuses a foreign `Host` or `Origin` | binds checked, two foreign requests refused with 403 |
 | ABEL-004 | oversized P2P message allocated before being checked | length checked against the limit before allocation, in the handshake and in records | the `oversize` demo |
 
-ABEL-003 is only partly answered: on loopback there is still no
+Under `make start` (0.0.0.0) the bind check fails and the finding does
+reproduce: the RPC is reachable from other machines without authentication.
+Even on loopback, ABEL-003 is only partly answered: on loopback there is still no
 authentication unless `--token` (HTTP) or `--allow-client` (PQ channel) is
 set, so any local process can call every tool.
 

@@ -58,7 +58,7 @@ program under its older name; the test tools use that one.)
 | Standard algorithms from maintained crates? | ML-KEM-768/1024 (`ml-kem` 0.3), ML-DSA-65/87 (`ml-dsa` 0.1), X25519, Ed25519, ChaCha20-Poly1305, SHA-3, HKDF: all RustCrypto or dalek crates. Nothing hand-written. The two lattice crates are young and have had no independent audit that we know of. | `mcp/Cargo.toml` |
 | Secret keys out of logs and tool output? | Yes. Only `wallet_export_mnemonic` with `confirm=true` returns a secret. `Debug` on a stored wallet prints `<redacted>`. The MCP library is held at log level info, because below that it logs whole messages. | `mcp/tests/secrets.rs` (trace logging requested, every tool output and the log searched), store unit tests, the ABEL-002 check in the web console |
 | Keys wiped from memory after use? | Yes, as far as the language allows: session keys, shared secrets, seeds, mnemonics and file buffers are `Zeroizing`; key types wipe themselves on drop. Not covered: copies the allocator, the JSON layer or the OS made, and an exported mnemonic once it is in a reply. | `handshake.rs`, `record.rs`, `identity.rs`, `wallet.rs`, `envelope.rs`, `store.rs` |
-| Tests and README? | 90 workspace tests, 7 frontend tests, a 47-point MCP self-test, a browser test of the web console. This file. | `make check`, `make web-autotest` |
+| Tests and README? | 91 workspace tests, 7 frontend tests, a 47-point MCP self-test, a browser test of the web console. This file. | `make check`, `make web-autotest` |
 
 ## Run
 
@@ -214,9 +214,10 @@ as its child. `make stop` stops both.
 | MCP server (PQ channel) | 127.0.0.1:8788 |
 
 It listens on `0.0.0.0` so you can test from another machine, and it prints
-the same three addresses for this machine's Tailscale IP and name. Requests
-are answered only when addressed to loopback or to those Tailscale names.
-**There is no login.** Anyone who can reach the ports can use every tool,
+the same three addresses for this machine's Tailscale IP and name. The
+server checks the `Host` header against loopback and those Tailscale names,
+which stops a web page from reaching it by DNS rebinding. It is not access
+control: a client chooses its own `Host` header. **There is no login.** Anyone who can reach the ports can use every tool,
 including mnemonic export, and HTTP is plaintext (Tailscale encrypts it; an
 open network does not). Local only: `make start BIND=127.0.0.1`.
 

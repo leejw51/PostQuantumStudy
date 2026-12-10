@@ -167,3 +167,43 @@ Verification: `make check` (90 workspace tests, 7 frontend), `make
 web-autotest` 50 of 50, `make install` then `claude mcp list` shows
 `pqmcp ... Connected`.
 Not done: memory inspection to confirm wiping.
+
+## Afternoon: supervisor, wallet index, remote testing, redesign
+
+Asked for, in order: `make stop` with Python Supervisor; keep only this
+session's work; wallets from a mnemonic plus index, envelope test with the
+second wallet; `make start` to run MCP server and backend on 0.0.0.0 and
+print Tailscale URLs; a copy-and-paste Claude Code recipe with sample prompts
+on the web page; full redesign with more motion; architecture, flows and
+program structure in the web.
+
+Done:
+- Supervisor runs `pq-web`, which runs the MCP server as its child on fixed
+  ports (8787 HTTP, 8788 PQ). `make stop` stops all of it.
+- Wallet index: one mnemonic, many wallets. Index 0 keeps old keys; other
+  indexes hash the seed with the index under their own domain.
+- `--allow-host` on both programs; `make start` allows the Tailscale address
+  and name. Checked: page and MCP initialize answer over loopback and over
+  the Tailscale address; a foreign Host gets 403.
+- The connect command from the page was run against real Claude Code:
+  `claude mcp list` showed `pqmcp-web ... Connected`. Entry removed after.
+- Page redesigned; Connect page; architecture document (now with program
+  structure and recipes) framed into the console.
+
+Failed, and what was decided:
+- While testing `make start` I killed a web console that was already running
+  from the old start mechanism (it held port 8080). Told the user.
+- Other uncommitted edits appeared in the repo from a parallel session. On
+  request they were set aside with `git stash` (not deleted).
+- Review caught that the ABEL-003 check said "loopback only" while the
+  server listened on 0.0.0.0: the backend was judging the loopback address
+  it uses to reach the server. Now it judges the real bind address, and
+  under `make start` the check fails, as it should.
+- Decided to bind 0.0.0.0 by default because that was asked for, with a
+  printed warning and `BIND=127.0.0.1` as the local-only switch. There is
+  still no login; this is the weakest point of the project.
+
+Verification: `make check` (91 workspace tests, 7 frontend), `make
+web-autotest` 62 of 62.
+Not done: Safari; a fresh-clone build; sign and verify through Claude Code
+itself; native review of Korean and Cantonese text.
