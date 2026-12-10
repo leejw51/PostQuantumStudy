@@ -28,6 +28,20 @@ pub fn fill_random(buf: &mut [u8]) -> Result<(), String> {
     getrandom::fill(buf).map_err(|e| format!("no OS randomness: {e}"))
 }
 
+/// A fresh 24-word BIP-39 mnemonic from 256 bits of operating-system
+/// randomness (`getrandom`: the kernel's generator, not a seeded or
+/// user-space one). The entropy is wiped; the phrase wipes itself when
+/// dropped.
+pub fn random_mnemonic() -> Result<Zeroizing<String>, String> {
+    let mut entropy = Zeroizing::new([0u8; 32]);
+    fill_random(entropy.as_mut_slice())?;
+    let mut mnemonic = Mnemonic::from_entropy(entropy.as_slice())
+        .map_err(|e| format!("could not build a mnemonic: {e}"))?;
+    let phrase = Zeroizing::new(mnemonic.to_string());
+    mnemonic.zeroize();
+    Ok(phrase)
+}
+
 /// Cronos EVM mainnet chain id.
 pub const CRONOS_MAINNET_CHAIN_ID: u64 = 25;
 /// ML-DSA-87 public key size in bytes.
@@ -287,6 +301,24 @@ mod tests {
         assert!(!verify_signature(&b.public_key(), b"msg", &sig));
         let v = verify_all(&a.public_key(), b"msg", &sig, &b.address());
         assert!(v.signature_valid && !v.address_matches);
+    }
+
+    #[test]
+    fn random_mnemonics_are_24_valid_words_and_differ() {
+        let a = random_mnemonic().unwrap();
+        let b = random_mnemonic().unwrap();
+        assert_eq!(a.split(' ').count(), 24);
+        assert_ne!(*a, *b, "two draws from the OS must not repeat");
+        // It is a mnemonic the wallet accepts, checksum included.
+        assert!(Wallet::from_mnemonic(&a).is_ok());
+        // Many draws, no repeats, and the words vary (not a stuck generator).
+        let many: std::collections::HashSet<String> = (0..64)
+            .map(|_| random_mnemonic().unwrap().to_string())
+            .collect();
+        assert_eq!(many.len(), 64);
+        let first_words: std::collections::HashSet<&str> =
+            many.iter().filter_map(|m| m.split(' ').next()).collect();
+        assert!(first_words.len() > 32, "{}", first_words.len());
     }
 
     #[test]

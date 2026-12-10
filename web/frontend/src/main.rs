@@ -841,11 +841,19 @@ fn reveal(e: &Element) {
 /// Hide or show the words of the exported mnemonic. The value of the field
 /// is the same either way; only what is drawn changes.
 fn mask_mnemonic(masked: bool) {
-    let _ = el("mnemonic")
-        .class_list()
-        .toggle_with_force("masked", masked);
+    mask_field("mnemonic", "masked", "mnemonic-toggle", masked);
+}
+
+/// The same for the mnemonic being typed or pasted in for import: shown as
+/// dots, like a password, until Show is pressed.
+fn mask_import(masked: bool) {
+    mask_field("import-mnemonic", "masked-input", "import-toggle", masked);
+}
+
+fn mask_field(field: &str, class: &str, toggle: &str, masked: bool) {
+    let _ = el(field).class_list().toggle_with_force(class, masked);
     let key = if masked { "w.show" } else { "w.hide" };
-    let toggle = el("mnemonic-toggle");
+    let toggle = el(toggle);
     let _ = toggle.set_attribute("data-i18n", key);
     let _ = toggle.set_attribute("aria-pressed", if masked { "false" } else { "true" });
     toggle.set_text_content(Some(t(key)));
@@ -1480,6 +1488,18 @@ async fn handle(action: String, arg: String) {
             }
         }
         "mnemonic-toggle" => mask_mnemonic(!el("mnemonic").class_list().contains("masked")),
+        "mnemonic-random" => match fetch_json("/api/mnemonic", Some(&json!({}))).await {
+            Ok(v) if v["ok"] == true => {
+                set_val("import-mnemonic", s(&v["mnemonic"]));
+                mask_import(true);
+                result("import-msg", true, t("w.random.done"));
+            }
+            Ok(v) => result("import-msg", false, s(&v["error"])),
+            Err(e) => result("import-msg", false, &e),
+        },
+        "import-toggle" => {
+            mask_import(!el("import-mnemonic").class_list().contains("masked-input"))
+        }
         "mnemonic-copy" => {
             copy_with_feedback(&val("mnemonic"), "[data-action=mnemonic-copy]").await;
         }
@@ -1507,6 +1527,7 @@ async fn handle(action: String, arg: String) {
             match tool("wallet_import", args).await {
                 Ok(v) => {
                     set_val("import-mnemonic", "");
+                    mask_import(true);
                     let _ = refresh_wallets(Some(s(&v["address"]))).await;
                     result("import-msg", true, &tf("w.imported", &[s(&v["address"])]));
                 }
@@ -1875,6 +1896,33 @@ async fn autotest() {
             &format!("{t}: export mnemonic"),
             val("mnemonic").split(' ').count() == 24 && masked() && shown(),
             format!("24 words, hidden behind Show: {}", masked()),
+        );
+        // "Random mnemonic" fills the field with 24 new words, hidden, and a
+        // second press gives different words.
+        handle("mnemonic-random".into(), String::new()).await;
+        let drawn = val("import-mnemonic");
+        handle("mnemonic-random".into(), String::new()).await;
+        let drawn_again = val("import-mnemonic");
+        check(
+            &format!("{t}: random mnemonic"),
+            drawn.split(' ').count() == 24
+                && drawn_again.split(' ').count() == 24
+                && drawn != drawn_again
+                && el("import-mnemonic").class_list().contains("masked-input")
+                && passed("import-msg"),
+            "24 words, new each time, hidden".into(),
+        );
+        set_val("import-mnemonic", "");
+        // A mnemonic being brought in is hidden like a password too.
+        let import_masked = || el("import-mnemonic").class_list().contains("masked-input");
+        let hidden_at_first = import_masked();
+        handle("import-toggle".into(), String::new()).await;
+        let shown_on_request = !import_masked();
+        handle("import-toggle".into(), String::new()).await;
+        check(
+            &format!("{t}: mnemonic to import is hidden until Show is pressed"),
+            hidden_at_first && shown_on_request && import_masked(),
+            format!("hidden {hidden_at_first}, shown on request {shown_on_request}"),
         );
         handle("mnemonic-toggle".into(), String::new()).await;
         let revealed = !masked();

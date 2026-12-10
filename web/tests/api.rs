@@ -234,6 +234,41 @@ async fn live_crack_selftest_and_local_only() {
         "{unknown}"
     );
 
+    // "Random mnemonic": 24 words from the OS generator, new every time,
+    // stored nowhere, and importable.
+    let first = post(&web, "/api/mnemonic", json!({})).await;
+    let second = post(&web, "/api/mnemonic", json!({})).await;
+    let words = first["mnemonic"].as_str().unwrap();
+    assert_eq!(first["ok"], true, "{first}");
+    assert_eq!(words.split(' ').count(), 24);
+    assert_ne!(first["mnemonic"], second["mnemonic"]);
+    let before = tool(&web, "pq", "wallet_list", json!({})).await["result"]["structuredContent"]
+        ["count"]
+        .clone();
+    let imported = tool(
+        &web,
+        "pq",
+        "wallet_import",
+        json!({ "mnemonic": words, "label": "from-random" }),
+    )
+    .await;
+    assert_eq!(
+        imported["result"]["structuredContent"]["label"], "from-random",
+        "{imported}"
+    );
+    let after = tool(&web, "pq", "wallet_list", json!({})).await["result"]["structuredContent"]
+        ["count"]
+        .clone();
+    // Asking for a mnemonic created nothing; importing created one wallet.
+    assert_eq!(after.as_u64(), before.as_u64().map(|n| n + 1));
+    tool(
+        &web,
+        "pq",
+        "wallet_delete",
+        json!({ "wallet": "from-random" }),
+    )
+    .await;
+
     // ASA-2026-001: each of the four findings tried against the live server.
     let advisory = post(&web, "/api/advisory", json!({})).await;
     assert_eq!(advisory["all_defended"], true, "{advisory:#}");

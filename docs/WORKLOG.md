@@ -308,12 +308,44 @@ Those were then fixed on the branch `fix/remaining-audit-items`:
   actions sit in an even row.
 - Stale lines in README, SECURITY and SPEC.
 
+## Looked at in real browsers, and the pull request review
+
+Asked to check what had only been reasoned about: Safari and an iPad, the
+motion itself, and the Korean and Cantonese text.
+
+- iPad: the iPad (A16) simulator's own Safari, one WebKit at a time, five
+  pages in three languages. The 3D stage draws with WebGL, the architecture
+  map is whole, wallet cards and the top bar sit right in portrait.
+- Motion, measured in Playwright Chromium in real time: after a menu click
+  the first card is readable in about 0.3 s (opacity 0.12 at 225 ms, 0.96 at
+  300 ms, on the exponential curve); the menu highlight travels 100 px,
+  overshoots by 3 px and settles (the spring); a pressed button goes to 0.95
+  and on release bounces to 1.012 before resting at 1. No element on any of
+  the twelve pages was left faded or displaced. Stage and background both
+  ran in WebGL.
+- Touch device (1024x1366, coarse pointer): every button, small button, icon
+  button, menu item and input is at least 44 px tall. The top-menu layout
+  shows a label on all twelve items and scrolls sideways. Wide document
+  tables fade at the right edge.
+
+The pull request review found five things; all fixed:
+- The secrets check let plainly named secrets through (`TOKEN=...`,
+  `"X_API_KEY": "..."`, lowercase names). The assignment pattern now matches
+  any case and name, and requires a digit and no slash in the value so paths
+  and identifiers are not flagged. Six made-up keys are caught and five
+  ordinary lines pass.
+- An oversized batch reply, or a request of the server's own, was dropped
+  with the session left open and a caller waiting. Only a notification is
+  dropped now; those cases end the session as before.
+- Diagrams shrank to unreadable text between 600 and 800 px. They keep their
+  size and scroll up to 800 px.
+- The pre-commit hook was silent when the script was missing or had lost its
+  exec bit. It warns, and no longer depends on the exec bit.
+- The real key value could pass through a temporary file (a here-document).
+  It goes down a pipe now.
+
 Left open, known:
-- Not looked at in a browser: the top-menu layout with labels, the edge fade
-  on wide document tables, and the 44px touch sizes (headless Chrome does not
-  emulate a touch pointer). They are CSS changes checked by reading.
+- Desktop Safari was not opened (one WebKit at a time; the simulator's
+  Safari is the same engine). A physical iPad was not used.
 - On a phone the sequence diagram starts scrolled to its middle so the
   message labels are readable; the actor names are off screen until scrolled.
-- Korean and Cantonese text has had no native review. Safari and a real iPad
-  were not tested from here; motion was never watched, only its end state
-  checked.
