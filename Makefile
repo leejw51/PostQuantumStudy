@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help hooks install uninstall start stop end status mcp cli build test check fmt demo crack selftest serve web web-build web-autotest assets clean
+.PHONY: help hooks testgrok testai install uninstall start stop end status mcp cli build test check fmt demo crack selftest serve web web-build web-autotest assets clean
 
 CHROME ?= /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
 
@@ -113,9 +113,15 @@ hooks: ## Install the git pre-commit hook that refuses API keys
 build: ## Build server, CLI and web backend
 	cargo build --workspace
 
-test: ## Run every Rust test (unit + end to end against the real binaries, and the frontend's unit tests)
+test: ## Unit and integration tests only: no API key, no network, no tokens (make testgrok is the real-model check)
 	cargo test --workspace
 	cd web/frontend && cargo test
+
+testgrok: build ## One-off: a real model (Grok, XAI_API_KEY) drives the MCP tools; costs API tokens, not part of make test
+	@scripts/test-ai.sh xai
+
+testai: build ## The same with another provider: make testai PROVIDER=muse|anthropic|openai|xai
+	@scripts/test-ai.sh $(or $(PROVIDER),xai)
 
 check: ## Quality gates: fmt, clippy -D warnings, tests
 	scripts/check-secrets.sh --all

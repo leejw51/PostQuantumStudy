@@ -130,6 +130,8 @@ make mcp            # the MCP server alone: HTTP on :8787/mcp, PQ channel on :87
 make install        # install pqmcp into Claude Code (section 2)
 make uninstall      # remove it again
 make cli            # chat with a model that calls the MCP tools (section 8)
+make test           # unit and integration tests only: no API key, no tokens
+make testgrok       # one-off: a real model (Grok, XAI_API_KEY) drives the MCP tools
 make web-autotest   # drive the real page in headless Chrome
 make assets         # regenerate the page's images (needs XAI_API_KEY)
 ```
@@ -256,6 +258,12 @@ skips the question; with no terminal the answer is no). The safe list is
 `pq_info`, `chain_note`, `wallet_list`, `wallet_get`, the two verify tools and
 `crack_run`: creating, deleting, signing, sealing and opening all ask, because
 their results go to the provider.
+
+`make testgrok` runs a fixed six-step scenario with a real model (two wallets
+from one mnemonic, sign and verify, envelope, declined signing, no mnemonic,
+channel self-test) and judges each step from the tool calls and the wallet
+files, not from what the model says. It costs API tokens, so it is not part of
+`make test` or `make check`. Another provider: `make testai PROVIDER=muse`.
 
 Some providers refuse a request that says "crack" or "attack": xAI answered
 403 to "Run all the crack demos". "Run every demo of the channel self-test"

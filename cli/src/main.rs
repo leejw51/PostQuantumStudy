@@ -717,7 +717,10 @@ async fn chat(
     };
     let mut on_event = |event: Event<'_>| match event {
         Event::ToolCall { name, arguments } => {
-            eprintln!("  -> {name} {}", one_line(&arguments.to_string(), 100));
+            eprintln!(
+                "  -> {name} {}",
+                one_line(&abbreviate(arguments).to_string(), 160)
+            );
         }
         Event::ToolResult {
             name,
@@ -726,7 +729,14 @@ async fn chat(
         } => eprintln!(
             "  <- {name}{} {}",
             if is_error { " ERROR" } else { "" },
-            one_line(text, 140)
+            // Long keys and signatures are shortened first, so the fields
+            // that say what happened (valid, plaintext, defended) stay in view.
+            one_line(
+                &serde_json::from_str::<Value>(text)
+                    .map(|v| abbreviate(&v).to_string())
+                    .unwrap_or_else(|_| text.to_string()),
+                420
+            )
         ),
     };
 
