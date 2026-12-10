@@ -288,7 +288,15 @@ fn restrict(path: &Path, mode: u32) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(path, fs::Permissions::from_mode(mode));
+        // Tighten only: take bits away, never add any. A directory its owner
+        // made read-only stays read-only.
+        if let Ok(meta) = fs::metadata(path) {
+            let current = meta.permissions().mode() & 0o777;
+            let wanted = current & mode;
+            if wanted != current {
+                let _ = fs::set_permissions(path, fs::Permissions::from_mode(wanted));
+            }
+        }
     }
     #[cfg(not(unix))]
     let _ = (path, mode);
@@ -416,6 +424,27 @@ mod tests {
         assert!(store.add_wallet(&other, Some("0xabc")).is_err());
         assert!(store.add_wallet(&other, Some(&"l".repeat(65))).is_err());
         assert!(store.add_wallet(&other, Some("  ")).is_ok());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn opening_only_tightens_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let dir = tempfile::tempdir().unwrap();
+        // Too open: tightened.
+        let open = dir.path().join("open");
+        fs::create_dir_all(open.join("wallets")).unwrap();
+        fs::set_permissions(&open, fs::Permissions::from_mode(0o777)).unwrap();
+        Store::open(&open).unwrap();
+        assert_eq!(mode(&open), 0o700);
+        // Read-only by its owner's choice: left read-only.
+        let locked = dir.path().join("locked");
+        fs::create_dir_all(locked.join("wallets")).unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o500)).unwrap();
+        Store::open(&locked).unwrap();
+        assert_eq!(mode(&locked), 0o500);
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
     }
 
     #[test]

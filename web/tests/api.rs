@@ -66,7 +66,10 @@ fn start_with(dir: &std::path::Path, args: &[&str]) -> Web {
 }
 
 async fn post(web: &Web, path: &str, body: Value) -> Value {
-    let response = reqwest::Client::new()
+    let response = reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap()
         .post(format!("{}{path}", web.url))
         .json(&body)
         .timeout(std::time::Duration::from_secs(60))
@@ -101,7 +104,12 @@ async fn wallet_flow_over_every_transport() {
     let dir = tempfile::tempdir().unwrap();
     let web = start(dir.path());
 
-    let status: Value = reqwest::get(format!("{}/api/status", web.url))
+    let status: Value = reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap()
+        .get(format!("{}/api/status", web.url))
+        .send()
         .await
         .unwrap()
         .json()
@@ -193,7 +201,12 @@ async fn live_crack_selftest_and_local_only() {
     let dir = tempfile::tempdir().unwrap();
     let web = start(dir.path());
 
-    let web_status: Value = reqwest::get(format!("{}/api/status", web.url))
+    let web_status: Value = reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap()
+        .get(format!("{}/api/status", web.url))
+        .send()
         .await
         .unwrap()
         .json()
@@ -253,7 +266,7 @@ async fn live_crack_selftest_and_local_only() {
     );
 
     // Another site's page, or a rebinding DNS name, gets nothing.
-    let client = reqwest::Client::new();
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
     let url = format!("{}/api/status", web.url);
     let status = |r: reqwest::RequestBuilder| async { r.send().await.unwrap().status() };
     assert_eq!(
@@ -386,7 +399,10 @@ async fn advisory_check_cleans_up_after_itself_and_others() {
     // A browser that gives up half way: wherever the check was when the
     // request was dropped, its wallet goes, and the next run is not harmed.
     for give_up_after in [20, 60, 120, 250] {
-        let abandoned = reqwest::Client::new()
+        let abandoned = reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
             .post(format!("{}/api/advisory", web.url))
             .json(&json!({}))
             .timeout(Duration::from_millis(give_up_after))
@@ -413,7 +429,12 @@ async fn advisory_reports_listeners_bound_to_every_interface() {
         dir.path(),
         &["--mcp-http-addr", "0.0.0.0:0", "--mcp-pq-addr", "0.0.0.0:0"],
     );
-    let status: Value = reqwest::get(format!("{}/api/status", web.url))
+    let status: Value = reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap()
+        .get(format!("{}/api/status", web.url))
+        .send()
         .await
         .unwrap()
         .json()
@@ -473,7 +494,12 @@ async fn listeners_bound_to_every_ipv6_interface_are_reached_over_loopback() {
         dir.path(),
         &["--mcp-http-addr", "[::]:0", "--mcp-pq-addr", "[::]:0"],
     );
-    let status: Value = reqwest::get(format!("{}/api/status", web.url))
+    let status: Value = reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap()
+        .get(format!("{}/api/status", web.url))
+        .send()
         .await
         .unwrap()
         .json()
@@ -519,7 +545,7 @@ async fn allow_host_applies_to_the_ui_and_to_the_mcp_child() {
         &["--allow-host", "box.test", "--allow-host", "fe80::1"],
     );
     let port = web.url.rsplit_once(':').unwrap().1;
-    let client = reqwest::Client::new();
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
     let status_url = format!("{}/api/status", web.url);
     let ui = |host: String, origin: Option<String>| {
         let mut request = client.get(&status_url).header("Host", host);
@@ -548,7 +574,12 @@ async fn allow_host_applies_to_the_ui_and_to_the_mcp_child() {
     );
     assert_eq!(ui(format!("other.test:{port}"), None).await, 403);
 
-    let status: Value = reqwest::get(&status_url)
+    let status: Value = reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap()
+        .get(&status_url)
+        .send()
         .await
         .unwrap()
         .json()
@@ -599,7 +630,14 @@ async fn static_files_and_the_index_fallback() {
     let get = |path: &'static str| {
         let url = format!("{}{path}", web.url);
         async move {
-            let response = reqwest::get(url).await.unwrap();
+            let response = reqwest::Client::builder()
+                .no_proxy()
+                .build()
+                .unwrap()
+                .get(url)
+                .send()
+                .await
+                .unwrap();
             let kind = response.headers()["content-type"]
                 .to_str()
                 .unwrap()
@@ -623,7 +661,10 @@ async fn static_files_and_the_index_fallback() {
     let (status, kind, _) = get("/api/status").await;
     assert_eq!(status, 200);
     assert!(kind.starts_with("application/json"), "{kind}");
-    let foreign = reqwest::Client::new()
+    let foreign = reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap()
         .get(format!("{}/index.html", web.url))
         .header("Host", "evil.example")
         .send()
@@ -642,7 +683,12 @@ async fn autotest_hook_writes_the_report_only_when_asked() {
     let status = |web: &Web| {
         let url = format!("{}/api/status", web.url);
         async move {
-            reqwest::get(url)
+            reqwest::Client::builder()
+                .no_proxy()
+                .build()
+                .unwrap()
+                .get(url)
+                .send()
                 .await
                 .unwrap()
                 .json::<Value>()
@@ -653,7 +699,10 @@ async fn autotest_hook_writes_the_report_only_when_asked() {
     assert_eq!(status(&web).await["autotest"], true);
     assert!(!report.exists());
     let body = r#"{"passed":3,"failed":0,"note":"양자"}"#;
-    let posted = reqwest::Client::new()
+    let posted = reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap()
         .post(format!("{}/api/autotest", web.url))
         .body(body)
         .send()
@@ -665,7 +714,10 @@ async fn autotest_hook_writes_the_report_only_when_asked() {
     let plain_dir = tempfile::tempdir().unwrap();
     let plain = start(plain_dir.path());
     assert_eq!(status(&plain).await["autotest"], false);
-    let posted = reqwest::Client::new()
+    let posted = reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap()
         .post(format!("{}/api/autotest", plain.url))
         .body(body)
         .send()
@@ -681,7 +733,7 @@ async fn autotest_hook_writes_the_report_only_when_asked() {
 async fn sigterm_stops_pq_web_and_its_mcp_server() {
     let dir = tempfile::tempdir().unwrap();
     let mut web = start(dir.path());
-    let client = reqwest::Client::new();
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
     let status: Value = client
         .get(format!("{}/api/status", web.url))
         .send()

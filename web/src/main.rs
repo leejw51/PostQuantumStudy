@@ -737,7 +737,11 @@ async fn advisory_rpc(state: &AppState) -> attacks::Report {
     let init = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
         "protocolVersion": "2025-06-18", "capabilities": {},
         "clientInfo": { "name": "advisory-check", "version": "0" } } });
-    let http = reqwest::Client::new();
+    // Loopback only: a proxy from the environment must not be in the way.
+    let http = reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap_or_default();
     for (attempt, header_name, value, want_refused) in [
         (
             "control: call the MCP endpoint as a local client",

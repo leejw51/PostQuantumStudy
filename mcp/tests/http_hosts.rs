@@ -84,7 +84,7 @@ impl Server {
 
     /// POST an MCP `initialize` with the given `Host` header; the status.
     async fn initialize(&self, host: &str, bearer: Option<&str>) -> u16 {
-        let mut request = reqwest::Client::new()
+        let mut request = reqwest::Client::builder().no_proxy().build().unwrap()
             .post(format!("http://{}/mcp", self.addr))
             .timeout(Duration::from_secs(30))
             .header("Host", host)
@@ -163,7 +163,12 @@ async fn token_from_the_environment_is_required() {
         403
     );
     // /health carries no secret and needs no token.
-    let health = reqwest::get(format!("http://{}/health", server.addr))
+    let health = reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap()
+        .get(format!("http://{}/health", server.addr))
+        .send()
         .await
         .unwrap();
     assert_eq!(health.status().as_u16(), 200);

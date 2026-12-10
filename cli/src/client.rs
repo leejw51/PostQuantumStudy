@@ -312,7 +312,7 @@ impl McpClient {
             Endpoint::Http { url, token } => (
                 Transport::Http {
                     session: HttpSession {
-                        http: reqwest::Client::new(),
+                        http: http_client_for(&url),
                         url,
                         token,
                         id: None,
@@ -843,8 +843,35 @@ impl McpClient {
     }
 }
 
-/// Take every complete server-sent event out of `buffer` and return the
-/// JSON-RPC messages they carry.
+/// The HTTP client for an MCP server at `url`. A proxy configured in the
+/// environment is for the outside world: a server on this machine is reached
+/// directly, or `http_proxy` would break every local call.
+fn http_client_for(url: &str) -> reqwest::Client {
+    let builder = reqwest::Client::builder();
+    let builder = if is_local_url(url) {
+        builder.no_proxy()
+    } else {
+        builder
+    };
+    builder.build().unwrap_or_default()
+}
+
+pub(crate) fn is_local_url(url: &str) -> bool {
+    // A real URL parser: it handles case, a trailing dot, `user@host`,
+    // every spelling of an IPv6 address and the whole 127.0.0.0/8 range.
+    let Ok(url) = reqwest::Url::parse(url) else {
+        return false;
+    };
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    match host.parse::<std::net::IpAddr>() {
+        Ok(ip) => ip.is_loopback() || ip.is_unspecified(),
+        Err(_) => host.trim_end_matches('.').eq_ignore_ascii_case("localhost"),
+    }
+}
+
 /// Take every complete server-sent event out of `buffer` and parse its data.
 ///
 /// The buffer holds raw bytes, and text is decoded one whole event at a
@@ -897,7 +924,34 @@ pub fn tool_outcome(raw: Value) -> ToolOutcome {
 
 #[cfg(test)]
 mod sse_tests {
-    use super::drain_events;
+    use super::{drain_events, is_local_url};
+
+    #[test]
+    fn only_servers_on_this_machine_skip_the_proxy() {
+        for local in [
+            "http://127.0.0.1:8787/mcp",
+            "http://localhost/mcp",
+            "http://[::1]:9/mcp",
+            "http://0.0.0.0:1/mcp",
+            "http://LOCALHOST:1/mcp",
+            "http://localhost.:1/mcp",
+            "http://user@localhost:1/mcp",
+            "http://[0:0:0:0:0:0:0:1]:1/mcp",
+            "http://127.0.0.2:1/mcp",
+        ] {
+            assert!(is_local_url(local), "{local}");
+        }
+        for remote in [
+            "http://100.64.0.7:8787/mcp",
+            "https://example.com/mcp",
+            "http://127.0.0.1.example.com/mcp",
+            "http://localhost@example.com/mcp",
+            "http:example.com/x://localhost/",
+            "localhost:8787",
+        ] {
+            assert!(!is_local_url(remote), "{remote}");
+        }
+    }
 
     /// Whatever the chunk boundaries, the text arrives intact.
     #[test]

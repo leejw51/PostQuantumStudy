@@ -19,14 +19,23 @@ fi
 
 found=0
 # Key shapes: xAI, Anthropic, OpenAI, generic bearer tokens, private key blocks.
-if content | grep -Eq '(xai-|sk-ant-|sk-proj-|sk-)[A-Za-z0-9_-]{24,}|-----BEGIN [A-Z ]*PRIVATE KEY-----'; then
+# Also other common tokens, and NAME_API_KEY / NAME_TOKEN / NAME_SECRET
+# assigned a long literal (so a key with no fixed prefix is caught where it
+# is set).
+SHAPES='(xai-|sk-ant-|sk-proj-|sk-)[A-Za-z0-9_-]{24,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}|AIza[0-9A-Za-z_-]{30,}|xox[baprs]-[A-Za-z0-9-]{20,}|[A-Z][A-Z0-9_]*(API_KEY|TOKEN|SECRET)[[:space:]]*[=:][[:space:]]*["'"'"']?[A-Za-z0-9_/+-]{24,}'
+if content | grep -Eq "$SHAPES"; then
   echo "check-secrets: something shaped like an API key or private key is in the $what"
   found=1
 fi
 # The real values, if this shell has them.
 for name in XAI_API_KEY ANTHROPIC_API_KEY MYANTHROPIC_API_KEY OPENAI_API_KEY MUSE_API_KEY PQ_MCP_TOKEN; do
   eval "value=\${$name:-}"
-  if [ "${#value}" -ge 12 ] && content | grep -Fq -- "$value"; then
+  # The value reaches grep through a file descriptor, not as an argument,
+  # so it never shows on a process command line.
+  if [ "${#value}" -ge 12 ] && content | grep -Fq -f /dev/fd/3 3<<KEY
+$value
+KEY
+  then
     echo "check-secrets: the value of \$$name is in the $what"
     found=1
   fi

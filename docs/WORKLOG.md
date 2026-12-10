@@ -294,14 +294,26 @@ still put a mnemonic in the log; the advisory check's clean-up could delete a
 user's wallet whose label began with `advisory-check-`; the guide called the
 envelope X25519.
 
+Those were then fixed on the branch `fix/remaining-audit-items`:
+- `make start` waits until the old supervisor has really exited.
+- A server on this machine is reached directly whatever proxy the shell has
+  set; the suite passes with a dead `http_proxy` in the environment.
+- A reply over 1 MiB on the PQ channel becomes a JSON-RPC error under the
+  request's id, and the session goes on.
+- Opening the data directory only ever tightens permissions.
+- The secrets check knows more key shapes, and the real values never appear
+  on a command line.
+- Phone and tablet layout: the transports table stacks, the architecture
+  diagram scales to its container, the top menu keeps its labels, wallet
+  actions sit in an even row.
+- Stale lines in README, SECURITY and SPEC.
+
 Left open, known:
-- `make start` while already running can, rarely, fail to restart (the wait
-  for the old supervisor to exit is too short). Run `make stop` first.
-- `http_proxy` in the shell breaks local HTTP calls and many tests.
-- A reply over 1 MiB on the PQ channel closes the session without an error
-  the client can read.
-- Opening the data directory restores owner-write on a read-only directory.
-- The secrets check misses some key shapes (AWS, GitHub, bare assignments).
-- Phone width: the transports table, the architecture diagram at tablet
-  width, and the icon-only top menu on touch devices.
-- A few stale lines in SECURITY.md and SPEC.md about loopback and five demos.
+- Not looked at in a browser: the top-menu layout with labels, the edge fade
+  on wide document tables, and the 44px touch sizes (headless Chrome does not
+  emulate a touch pointer). They are CSS changes checked by reading.
+- On a phone the sequence diagram starts scrolled to its middle so the
+  message labels are readable; the actor names are off screen until scrolled.
+- Korean and Cantonese text has had no native review. Safari and a real iPad
+  were not tested from here; motion was never watched, only its end state
+  checked.

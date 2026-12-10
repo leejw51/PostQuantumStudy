@@ -24,7 +24,7 @@ server's identity.
 | Transport | Command | In transit |
 |-----------|---------|------------|
 | PQ channel over TCP | `pq-mcp pq` | Hybrid handshake + AEAD records. The only quantum-safe transport here. |
-| Streamable HTTP | `pq-mcp http` | **Plaintext.** Loopback bind by default, `Host` and `Origin` checked, optional bearer token. Do not expose it. |
+| Streamable HTTP | `pq-mcp http` | **Plaintext.** `Host` and `Origin` checked, optional bearer token. Binds loopback when `pq-mcp` is run directly; binds every interface under `make start` and `make mcp`, with no login (see "The web test console"). Do not expose it to a network you do not trust. |
 | stdio | `pq-mcp stdio` | **Plaintext** on a local pipe. See A3. |
 
 The web UI's backend talks to the browser over plain HTTP as well: loopback
@@ -63,8 +63,14 @@ Each demo plays the attacker against the real handshake and record code. Run the
 | `classical` | Harvest now, decrypt later | **Explained, not executed.** |
 
 A demo reports `defended: true` only if every attempt was made and refused.
-`attacks::tests::demos_detect_an_undefended_server` checks that a demo does fail against a
-server that answers a classical hello.
+Two kinds of negative control check that a demo can fail (tests in `mcp/src/attacks.rs`):
+
+- `attacks::tests::demos_detect_an_undefended_server` runs `downgrade` against a stand-in
+  that answers any hello.
+- `attacks::tests::record_demos_detect_a_server_that_checks_nothing` runs `replay`, `tamper`
+  and `reorder` against a stand-in that completes the real handshake and then checks nothing.
+
+Each must report not defended. `mitm`, `canonical` and `oversize` have no such stand-in.
 
 ### Why a recorded classical handshake falls, and this one does not
 
@@ -162,7 +168,7 @@ tries each against the running server. ABEL-001 is the section above.
 | Finding | In Abelian | Here | Check |
 |---|---|---|---|
 | ABEL-002 | wallet creation printed root seed material | `wallet_create` returns public keys only; the mnemonic leaves through one tool with `confirm=true`; nothing secret is logged | creates a wallet, then searches every tool output and the server log for its mnemonic; `mcp/tests/secrets.rs` does the same with trace logging requested |
-| ABEL-003 | RPC with no authentication and no bind restriction | listeners bind to loopback by default; HTTP refuses a foreign `Host` or `Origin` | binds checked, two foreign requests refused with 403 |
+| ABEL-003 | RPC with no authentication and no bind restriction | listeners bind to loopback when the programs are run directly (not under `make start`, see below); HTTP refuses a foreign `Host` or `Origin` | binds checked, two foreign requests refused with 403 |
 | ABEL-004 | oversized P2P message allocated before being checked | length checked against the limit before allocation, in the handshake and in records | the `oversize` demo |
 
 Under `make start` (0.0.0.0) the bind check fails and the finding does

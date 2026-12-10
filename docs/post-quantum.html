@@ -80,8 +80,8 @@
     background:
       linear-gradient(90deg, var(--panel) 40%, transparent) left / 44px 100% no-repeat local,
       linear-gradient(270deg, var(--panel) 40%, transparent) right / 44px 100% no-repeat local,
-      linear-gradient(90deg, color-mix(in srgb, var(--mint) 38%, transparent), transparent) left / 16px 100% no-repeat scroll,
-      linear-gradient(270deg, color-mix(in srgb, var(--mint) 38%, transparent), transparent) right / 16px 100% no-repeat scroll,
+      linear-gradient(90deg, color-mix(in srgb, var(--muted) 30%, transparent), transparent) left / 14px 100% no-repeat scroll,
+      linear-gradient(270deg, color-mix(in srgb, var(--muted) 30%, transparent), transparent) right / 14px 100% no-repeat scroll,
       var(--panel); }
   #shapes { min-width: 680px; }
   #shapes td, #shapes th { white-space: nowrap; }
@@ -89,9 +89,12 @@
   @media (max-width: 600px) {
     .card { padding: 14px; }
     h1 { font-size: 24px; }
-    .formula { font-size: 12.5px; padding: 10px 11px; }
+    /* a long line wraps instead of running out of the card */
+    .formula { font-size: 12.5px; padding: 10px 11px; white-space: pre-wrap; overflow-wrap: anywhere; }
     .seg button, .tabs button { padding: 6px 11px; }
-    input[type=range] { flex-basis: 100%; max-width: none; }
+    /* the caption takes a row; the slider, its value and the button share the next */
+    .ctl label { flex-basis: 100%; margin-bottom: -6px; }
+    input[type=range] { flex: 1 1 90px; min-width: 0; max-width: none; }
     .dial { margin-left: 12px; margin-right: 12px; }
   }
   @media (pointer: coarse) {

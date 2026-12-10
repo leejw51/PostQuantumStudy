@@ -833,7 +833,10 @@ async fn http_bearer_token() {
     .unwrap();
     assert!(c.tool("pq_info", json!({})).await.is_ok());
     c.close().await;
-    let status = reqwest::Client::new()
+    let status = reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap()
         .post(&url)
         .body("{}")
         .send()
@@ -947,7 +950,10 @@ async fn pq_port_gives_nothing_to_a_plaintext_client() {
 // -------------------------------------------------------- HTTP details --
 
 fn post(url: &str) -> reqwest::RequestBuilder {
-    reqwest::Client::new()
+    reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap()
         .post(url)
         .header("Content-Type", "application/json")
         .header("Accept", "application/json, text/event-stream")
@@ -981,7 +987,12 @@ async fn http_rejects_foreign_origin_and_host() {
         .await
         .unwrap();
     assert_eq!(r.status(), 200, "local Origin");
-    let health: Value = reqwest::get(url.replace("/mcp", "/health"))
+    let health: Value = reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap()
+        .get(url.replace("/mcp", "/health"))
+        .send()
         .await
         .unwrap()
         .json()
@@ -1034,7 +1045,10 @@ async fn http_session_lifecycle() {
         .await
         .unwrap();
     assert_eq!(r.status(), 404);
-    let del = reqwest::Client::new()
+    let del = reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap()
         .delete(&url)
         .header("Mcp-Session-Id", &session)
         .send()

@@ -11,3 +11,6 @@ web/frontend/target/
 *.p12
 secrets.*
 !mcp/tests/secrets.rs
+
+# Agent worktrees and local tool settings.
+.claude/
