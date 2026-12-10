@@ -42,6 +42,10 @@ pub struct WalletRecord {
     pub encryption_key: String,
     /// The secret. Never returned by any tool except `wallet_export_mnemonic`.
     pub mnemonic: Zeroizing<String>,
+    /// Which wallet of the mnemonic this is (0 = first). Absent in files
+    /// written before indexes existed, which were all index 0.
+    #[serde(default)]
+    pub index: u32,
 }
 
 impl std::fmt::Debug for WalletRecord {
@@ -56,7 +60,29 @@ impl std::fmt::Debug for WalletRecord {
 
 impl WalletRecord {
     pub fn wallet(&self) -> Result<Wallet, String> {
-        Wallet::from_mnemonic(&self.mnemonic)
+        Wallet::from_mnemonic_index(&self.mnemonic, self.index)
+    }
+
+    /// Public id shared by every wallet of one mnemonic, so a client can tell
+    /// which wallets belong together. A short one-way hash: it does not help
+    /// anyone find the 256-bit mnemonic.
+    pub fn family(&self) -> String {
+        use sha3::{Digest, Sha3_256};
+        let digest = Sha3_256::new()
+            .chain_update(b"pq-mcp/wallet-family/v1")
+            .chain_update(self.mnemonic.as_bytes())
+            .finalize();
+        hex::encode(&digest[..8])
+    }
+
+    /// The next unused index among `wallets` that share this mnemonic.
+    pub fn next_free_index(&self, wallets: &[WalletRecord]) -> u32 {
+        let used: Vec<u32> = wallets
+            .iter()
+            .filter(|w| *w.mnemonic == *self.mnemonic)
+            .map(|w| w.index)
+            .collect();
+        (0..=u32::MAX).find(|i| !used.contains(i)).unwrap_or(0)
     }
 
     /// Everything except the mnemonic.
@@ -64,6 +90,8 @@ impl WalletRecord {
         serde_json::json!({
             "address": self.address,
             "label": self.label,
+            "index": self.index,
+            "family": self.family(),
             "created_at": self.created_at,
             "algorithm": "ML-DSA-87",
             "public_key": self.public_key,
@@ -75,6 +103,8 @@ impl WalletRecord {
         serde_json::json!({
             "address": self.address,
             "label": self.label,
+            "index": self.index,
+            "family": self.family(),
             "created_at": self.created_at,
         })
     }
@@ -155,6 +185,7 @@ impl Store {
             public_key: hex::encode(wallet.public_key()),
             encryption_key: hex::encode(wallet.encryption_public_key()),
             mnemonic: wallet.mnemonic(),
+            index: wallet.index(),
         };
         let json = Zeroizing::new(serde_json::to_vec_pretty(&record).map_err(|e| e.to_string())?);
         write_private(&self.wallet_path(&address), &json)?;

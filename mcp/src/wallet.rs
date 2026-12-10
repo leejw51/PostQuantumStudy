@@ -37,6 +37,8 @@ pub const SIGNATURE_LEN: usize = 4627;
 
 /// Domain separator for mnemonic-seed -> ML-DSA-seed derivation.
 const SEED_DOMAIN: &[u8] = b"test-quantum/ml-dsa-87/seed/v1";
+/// Domain separator for mnemonic-seed + index -> per-wallet seed.
+const INDEX_DOMAIN: &[u8] = b"pq-mcp/wallet-index/v1";
 
 /// A post-quantum wallet: mnemonic + ML-DSA-87 key pair.
 ///
@@ -45,6 +47,7 @@ const SEED_DOMAIN: &[u8] = b"test-quantum/ml-dsa-87/seed/v1";
 /// `k256`).
 pub struct Wallet {
     mnemonic: Mnemonic,
+    index: u32,
     signing_key: SigningKey<MlDsa87>,
     envelope_keys: envelope::EnvelopeKeys,
 }
@@ -66,19 +69,46 @@ impl Wallet {
     /// Create a new wallet from 32 bytes of entropy (24-word mnemonic).
     pub fn from_entropy(entropy: &[u8; 32]) -> Self {
         let mnemonic = Mnemonic::from_entropy(entropy).expect("32 bytes is valid entropy");
-        Self::from_parsed(mnemonic)
+        Self::from_parsed(mnemonic, 0)
     }
 
-    /// Restore a wallet from a BIP-39 mnemonic phrase.
+    /// Restore the first wallet (index 0) of a BIP-39 mnemonic phrase.
     pub fn from_mnemonic(phrase: &str) -> Result<Self, String> {
+        Self::from_mnemonic_index(phrase, 0)
+    }
+
+    /// Restore wallet number `index` of a mnemonic. One mnemonic gives many
+    /// wallets: index 0 is the first, index 1 the second, and so on. Each has
+    /// its own keys and address, and none reveals another.
+    pub fn from_mnemonic_index(phrase: &str, index: u32) -> Result<Self, String> {
         let mnemonic =
             Mnemonic::parse(phrase.trim()).map_err(|e| format!("invalid mnemonic: {e}"))?;
-        Ok(Self::from_parsed(mnemonic))
+        Ok(Self::from_parsed(mnemonic, index))
     }
 
-    fn from_parsed(mnemonic: Mnemonic) -> Self {
+    /// Which wallet of its mnemonic this is.
+    pub fn index(&self) -> u32 {
+        self.index
+    }
+
+    fn from_parsed(mnemonic: Mnemonic, index: u32) -> Self {
         // Every intermediate secret is wiped before this function returns.
-        let bip39_seed = Zeroizing::new(mnemonic.to_seed(""));
+        // Index 0 uses the BIP-39 seed itself (so wallets made before indexes
+        // existed keep their keys). Any other index first hashes the seed
+        // with the index, one way, under its own domain.
+        let root_seed = Zeroizing::new(mnemonic.to_seed(""));
+        let mut bip39_seed = Zeroizing::new([0u8; 64]);
+        if index == 0 {
+            bip39_seed.copy_from_slice(&root_seed[..]);
+        } else {
+            let mut digest = sha3::Sha3_512::new()
+                .chain_update(INDEX_DOMAIN)
+                .chain_update(&root_seed[..])
+                .chain_update(index.to_be_bytes())
+                .finalize();
+            bip39_seed.copy_from_slice(&digest);
+            digest.as_mut_slice().zeroize();
+        }
         let mut h = Sha3_256::new();
         h.update(SEED_DOMAIN);
         h.update(&bip39_seed[..]);
@@ -90,6 +120,7 @@ impl Wallet {
         xi.as_mut_slice().zeroize();
         Self {
             mnemonic,
+            index,
             signing_key,
             envelope_keys: envelope::EnvelopeKeys::from_seed(&bip39_seed[..]),
         }
@@ -248,6 +279,39 @@ mod tests {
         assert!(!verify_signature(&b.public_key(), b"msg", &sig));
         let v = verify_all(&a.public_key(), b"msg", &sig, &b.address());
         assert!(v.signature_valid && !v.address_matches);
+    }
+
+    #[test]
+    fn one_mnemonic_many_wallets_by_index() {
+        let first = wallet(9);
+        let phrase = first.mnemonic();
+        // Index 0 is the wallet the mnemonic always gave.
+        let zero = Wallet::from_mnemonic_index(&phrase, 0).unwrap();
+        assert_eq!(zero.address(), first.address());
+        assert_eq!(zero.index(), 0);
+        // The second wallet: same words, different keys, and repeatable.
+        let second = Wallet::from_mnemonic_index(&phrase, 1).unwrap();
+        let again = Wallet::from_mnemonic_index(&phrase, 1).unwrap();
+        assert_eq!(second.index(), 1);
+        assert_eq!(second.mnemonic(), phrase);
+        assert_eq!(second.address(), again.address());
+        assert_ne!(second.address(), first.address());
+        assert_ne!(second.public_key(), first.public_key());
+        assert_ne!(
+            second.encryption_public_key(),
+            first.encryption_public_key()
+        );
+        let third = Wallet::from_mnemonic_index(&phrase, 2).unwrap();
+        assert_ne!(third.address(), second.address());
+        // A signature by the second wallet verifies only under its own key.
+        let sig = second.sign(b"hi");
+        assert!(verify_signature(&second.public_key(), b"hi", &sig));
+        assert!(!verify_signature(&first.public_key(), b"hi", &sig));
+        // An envelope for the second wallet opens only with the second.
+        let env = envelope::seal(&second.encryption_public_key(), "ctx", b"secret").unwrap();
+        assert_eq!(second.open_envelope("ctx", &env).unwrap(), b"secret");
+        assert!(first.open_envelope("ctx", &env).is_err());
+        assert!(third.open_envelope("ctx", &env).is_err());
     }
 
     #[test]

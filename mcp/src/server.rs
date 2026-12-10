@@ -64,6 +64,9 @@ pub struct App {
     pub page_size: usize,
     /// A9: when set, only these tools are listed and callable.
     pub allowed_tools: Option<Vec<String>>,
+    /// Extra `Host` names or addresses the HTTP transport answers to, besides
+    /// loopback. Needed when it listens on 0.0.0.0 for remote testing.
+    pub allowed_hosts: Vec<String>,
     /// Fingerprint of the server's channel identity, if it has one.
     pub server_fingerprint: Option<String>,
     subscribers: Mutex<Vec<Subscriber>>,
@@ -77,6 +80,7 @@ impl App {
             store,
             page_size: 50,
             allowed_tools: None,
+            allowed_hosts: Vec::new(),
             server_fingerprint: None,
             subscribers: Mutex::new(Vec::new()),
             peers: Mutex::new(Vec::new()),
@@ -275,8 +279,12 @@ pub fn all_tools() -> Vec<Tool> {
         tool(
             "wallet_create",
             "Create a random wallet",
-            "Create a random ML-DSA-87 wallet (24-word BIP-39 mnemonic) and persist it. Returns the address and public keys; the mnemonic is NOT returned.",
-            schema(json!({ "label": { "type": "string", "description": "Optional unique label, 1-64 characters" } }), &[]),
+            "Create an ML-DSA-87 wallet and persist it. Without `from`: a new random 24-word BIP-39 mnemonic, wallet index 0. With `from`: another wallet of that wallet's mnemonic, at `index` (default: the next unused index, so the first call gives the second wallet, index 1). Returns the address, index and public keys; the mnemonic is NOT returned.",
+            schema(json!({
+                "label": { "type": "string", "description": "Optional unique label, 1-64 characters" },
+                "from": { "type": "string", "description": "Existing wallet (address or label) whose mnemonic to reuse" },
+                "index": { "type": "integer", "minimum": 0, "description": "Wallet index within the mnemonic; needs `from`" },
+            }), &[]),
             writes(false),
         ),
         tool(
@@ -287,6 +295,7 @@ pub fn all_tools() -> Vec<Tool> {
                 json!({
                     "mnemonic": { "type": "string", "description": "BIP-39 mnemonic phrase" },
                     "label": { "type": "string" },
+                    "index": { "type": "integer", "minimum": 0, "description": "Wallet index within the mnemonic (default 0, the first wallet)" },
                 }),
                 &["mnemonic"],
             ),
@@ -536,10 +545,32 @@ impl PqServer {
             "chain_note" => Ok(json!({ "format": "markdown", "note": docs::CHAIN_NOTE })),
             "wallet_create" | "wallet_import" => {
                 let label = opt_str_arg(args, "label")?;
-                let wallet = if name == "wallet_create" {
-                    wallet::Wallet::random()?
+                let index =
+                    match args.get("index") {
+                        None | Some(Value::Null) => None,
+                        Some(v) => Some(v.as_u64().and_then(|n| u32::try_from(n).ok()).ok_or(
+                            "argument \"index\" must be a whole number from 0 to 4294967295",
+                        )?),
+                    };
+                let wallet = if name == "wallet_import" {
+                    wallet::Wallet::from_mnemonic_index(
+                        &str_arg(args, "mnemonic")?,
+                        index.unwrap_or(0),
+                    )?
+                } else if let Some(from) = opt_str_arg(args, "from")? {
+                    // Another wallet of an existing mnemonic.
+                    let parent = store.find_wallet(&from)?;
+                    let index = index.unwrap_or_else(|| {
+                        parent.next_free_index(&store.list_wallets().unwrap_or_default())
+                    });
+                    wallet::Wallet::from_mnemonic_index(&parent.mnemonic, index)?
+                } else if index.is_some() {
+                    return Err(
+                        "\"index\" needs \"from\": a new random mnemonic always starts at index 0"
+                            .into(),
+                    );
                 } else {
-                    wallet::Wallet::from_mnemonic(&str_arg(args, "mnemonic")?)?
+                    wallet::Wallet::random()?
                 };
                 let record = store.add_wallet(&wallet, label.as_deref())?;
                 self.app
@@ -570,6 +601,7 @@ impl PqServer {
                 .await;
                 Ok(json!({
                     "address": record.address,
+                    "index": record.index,
                     "mnemonic": record.mnemonic,
                     "warning": "Secret. Anyone with these words controls the wallet.",
                 }))
