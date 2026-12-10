@@ -232,12 +232,12 @@ const T = {
   "title": ["Why it resists a quantum computer", "왜 양자컴퓨터에 버티는가", "點解頂得住量子電腦"],
   "lead": [
     "Post-quantum cryptography does not use a stronger lock of the old kind. It builds on a different kind of problem, one that no known quantum algorithm solves quickly. This page shows that problem with numbers you can change, then how the Rust crates `ml-kem` and `ml-dsa` use it.",
-    "양자내성 암호는 예전 방식의 자물쇠를 더 튼튼하게 만든 것이 아닙니다. 양자 알고리즘으로도 빠르게 푸는 방법이 알려지지 않은, 다른 종류의 문제 위에 세웁니다. 이 페이지는 숫자를 직접 바꿔 가며 그 문제를 보여 주고, Rust 크레이트 `ml-kem`과 `ml-dsa`가 그것을 어떻게 쓰는지 설명합니다.",
+    "양자내성 암호는 예전 방식의 자물쇠를 더 튼튼하게 만든 것이 아닙니다. 양자 알고리즘으로도 빠르게 푸는 방법이 알려지지 않은, 다른 종류의 문제를 바탕으로 합니다. 이 페이지는 숫자를 직접 바꿔 가며 그 문제를 보여 주고, Rust 크레이트 `ml-kem`과 `ml-dsa`가 그것을 어떻게 쓰는지 설명합니다.",
     "後量子密碼唔係將舊式嘅鎖整得更加硬淨，而係建基於另一類問題：暫時冇已知嘅量子演算法可以快速解到。呢頁用你可以改嘅數字展示嗰個問題，再講 Rust crate `ml-kem` 同 `ml-dsa` 點樣用佢。"],
   "h1": ["1. Why today's cryptography breaks", "1. 지금의 암호는 왜 깨지는가", "1. 點解而家嘅密碼會被破解"],
   "p1a": [
     "RSA, X25519, ECDSA and Ed25519 all rest on factoring or on discrete logarithms. Both problems hide a repeating pattern, a period. Shor's algorithm uses a quantum Fourier transform to read that period directly.",
-    "RSA, X25519, ECDSA, Ed25519는 모두 소인수분해나 이산로그에 기대고 있습니다. 두 문제 모두 반복되는 무늬, 즉 주기를 숨기고 있습니다. 쇼어 알고리즘은 양자 푸리에 변환으로 그 주기를 바로 읽어냅니다.",
+    "RSA, X25519, ECDSA, Ed25519는 모두 소인수분해나 이산로그에 기대고 있습니다. 두 문제 모두 반복되는 패턴, 즉 주기를 숨기고 있습니다. 쇼어 알고리즘은 양자 푸리에 변환으로 그 주기를 바로 읽어냅니다.",
     "RSA、X25519、ECDSA、Ed25519 全部都靠質因數分解或者離散對數。兩個問題都收埋咗一個重複嘅規律，即係週期。Shor 演算法用量子傅立葉變換直接讀出嗰個週期。"],
   "p1b": [
     "So a large enough quantum computer breaks them whatever the key size. Traffic recorded today can be decrypted then: harvest now, decrypt later.",
@@ -251,7 +251,7 @@ const T = {
   "p2b": [
     "Now a version small enough to solve by hand. Without the error this is school algebra: solve the equations and read off s. The error is what makes it hard. Try it.",
     "이번에는 손으로 풀 수 있을 만큼 작은 버전입니다. 오차가 없으면 학교에서 배운 연립방정식입니다. 풀면 s가 나옵니다. 어렵게 만드는 것은 오차입니다. 직접 해 보세요.",
-    "而家睇一個細到可以用手計嘅版本。冇誤差嘅話就係中學代數：解方程就得出 s。難就難在個誤差。試下。"],
+    "而家睇一個細到可以用手計嘅版本。冇誤差嘅話就係中學代數：解方程就得出 s。難就難喺個誤差。試下。"],
   "lwe.title": ["Try it: the attacker solves the equations", "해 보기: 공격자가 방정식을 푼다", "試下：攻擊者解方程"],
   "lwe.help": [
     "Three equations in two unknowns, mod 97. The attacker solves the first two exactly, then checks the answer against the third. Raise the noise and watch.",
@@ -273,16 +273,16 @@ const T = {
     "有雜訊：代數計出嚟嘅秘密係錯嘅，第 3 條亦都唔啱。二維仲可以逐個細誤差試；去到幾百維，個搜尋就大到天文數字。"],
   "lwe.lucky": [
     "The errors happened to cancel this time and the answer is right. Press New numbers: it will not last.",
-    "이번에는 오차가 우연히 상쇄되어 답이 맞았습니다. 새 숫자를 눌러 보세요. 계속 맞지는 않습니다.",
+    "이번에는 오차가 우연히 상쇄되어 답이 맞았습니다. “새 숫자”를 눌러 보세요. 계속 맞지는 않습니다.",
     "今次啲誤差啱啱好抵消咗，答案啱。撳「換過啲數字」：唔會次次都咁好彩。"],
   "p2c": [
     "Finding s from noisy equations is the same as finding the closest point of a high-dimensional lattice. There is no period for Shor's algorithm to find. The best known quantum attacks only speed up the search somewhat, and the parameters are chosen with that in mind. This is not proven hard; it has resisted decades of attempts.",
     "잡음이 섞인 식에서 s를 찾는 일은 고차원 격자에서 가장 가까운 점을 찾는 일과 같습니다. 쇼어 알고리즘이 찾을 주기가 없습니다. 알려진 최선의 양자 공격은 탐색을 어느 정도 빠르게 할 뿐이고, 파라미터는 그것을 감안해 정했습니다. 어렵다는 것이 증명된 것은 아닙니다. 수십 년간의 시도를 버텨 왔을 뿐입니다.",
     "由有雜訊嘅方程搵 s，等於喺高維晶格搵最近嘅點。入面冇週期畀 Shor 演算法搵。已知最好嘅量子攻擊只係將搜尋加快少少，參數亦都預咗呢樣。呢個唔係被證明咗難，只係頂住咗幾十年嘅嘗試。"],
-  "hs": ["The real thing: shapes and number types", "실제 크기: shape과 숫자의 자료형", "真正嘅大細：shape 同數字類型"],
+  "hs": ["The real thing: shapes and number types", "실제 구현: 형태(shape)와 숫자 자료형", "真嘢：形狀（shape）同數字類型"],
   "ps1": [
     "In the standards each entry of A, s, e and b is not a number but a polynomial with 256 coefficients, so every tensor has a last dimension of 256. Every coefficient is a whole number mod q. There are no floats anywhere.",
-    "표준에서 A, s, e, b의 각 원소는 숫자가 아니라 계수 256개짜리 다항식입니다. 그래서 모든 텐서의 마지막 차원이 256입니다. 계수는 전부 mod q의 정수이고 float은 어디에도 없습니다.",
+    "표준에서 A, s, e, b의 각 원소는 숫자가 아니라 계수 256개짜리 다항식입니다. 그래서 모든 텐서의 마지막 차원이 256입니다. 계수는 전부 mod q의 정수이고 float는 어디에도 없습니다.",
     "喺標準入面，A、s、e、b 每個元素唔係一個數，而係有 256 個係數嘅多項式，所以每個張量最後一維都係 256。所有係數都係 mod q 嘅整數，完全冇用 float。"],
   "sh.title": ["Try it: real parameters, real numbers", "해 보기: 실제 파라미터, 실제 숫자", "試下：真參數、真數字"],
   "sh.help": [
@@ -290,7 +290,7 @@ const T = {
     "파라미터 세트를 고르세요. 이 페이지가 A, s, e를 실제 크기로 뽑고 다항식 곱셈으로 b = A·s + e를 브라우저에서 직접 계산합니다. 각 행은 앞의 계수 여섯 개를 보여 줍니다.",
     "揀一組參數。呢頁會用真實大細抽 A、s、e，再喺你個瀏覽器用多項式乘法計 b = A·s + e。每行顯示頭六個係數。"],
   "sh.sym": ["Symbol", "기호", "符號"],
-  "sh.shape": ["Shape", "형태 (shape)", "形狀 (shape)"],
+  "sh.shape": ["Shape", "형태 (shape)", "形狀（shape）"],
   "sh.sets": ["Parameter set", "파라미터 세트", "參數組"],
   "kem.bit": ["Message bit", "메시지 비트", "訊息位元"],
   "lang": ["Language", "언어", "語言"],
@@ -315,12 +315,12 @@ const T = {
   "sh.int": ["Why whole numbers, and how big", "왜 정수이고, 얼마나 큰가", "點解用整數，有幾大"],
   "sh.int.d": [
     "Both sides must get the same bits, and timing must not depend on secret values, so floats are out. A coefficient needs 12 bits in ML-KEM (q = 3329) and 23 bits in ML-DSA (q = 8380417). The crates store them as `u16` and `u32`. The 32-byte values in the protocol are seeds and the shared secret, not coefficients.",
-    "양쪽이 비트 하나까지 같은 값을 얻어야 하고 연산 시간이 비밀값에 따라 달라지면 안 되므로 float은 쓰지 않습니다. 계수 하나는 ML-KEM(q = 3329)에서 12비트, ML-DSA(q = 8380417)에서 23비트입니다. 크레이트는 각각 `u16`, `u32`로 저장합니다. 프로토콜에 나오는 32바이트 값은 계수가 아니라 시드와 공유 비밀입니다.",
+    "양쪽이 비트 하나까지 같은 값을 얻어야 하고 연산 시간이 비밀 값에 따라 달라지면 안 되므로 float는 쓰지 않습니다. 계수 하나는 ML-KEM(q = 3329)에서 12비트, ML-DSA(q = 8380417)에서 23비트입니다. 크레이트는 각각 `u16`, `u32`로 저장합니다. 프로토콜에 나오는 32바이트 값은 계수가 아니라 시드와 공유 비밀입니다.",
     "兩邊要計到一模一樣嘅位元，而且運算時間唔可以隨秘密數值改變，所以唔用 float。一個係數喺 ML-KEM（q = 3329）要 12 位元，喺 ML-DSA（q = 8380417）要 23 位元。crate 分別用 `u16` 同 `u32` 儲存。協定入面啲 32 位元組數值係種子同共享秘密，唔係係數。"],
   "sh.mul": ["The product is not element by element", "곱셈은 원소별 곱이 아닙니다", "乘法唔係逐個元素乘"],
   "sh.mul.d": [
     "Entries are multiplied as polynomials and reduced by x^256 + 1: a term that passes x^255 wraps around with its sign flipped. The crates do this with the number-theoretic transform, an integer FFT. This page uses the plain schoolbook method, so its numbers are honest but not byte-compatible with the crates, which also draw A from a seed. Here s and e are drawn uniformly from their small range; ML-KEM draws them from a centred binomial distribution.",
-    "원소끼리는 다항식으로 곱하고 x^256 + 1로 줄입니다. x^255를 넘는 항은 부호가 바뀌어 앞으로 돌아옵니다. 크레이트는 이를 정수판 FFT인 수론 변환(NTT)으로 합니다. 이 페이지는 교과서식 곱셈을 쓰므로 숫자는 정직하지만 크레이트와 바이트 단위로 같지는 않습니다. 크레이트는 A도 시드에서 뽑습니다. 여기서는 s와 e를 작은 범위에서 균등하게 뽑지만, ML-KEM은 중심 이항분포에서 뽑습니다.",
+    "원소끼리는 다항식으로 곱하고 x^256 + 1로 줄입니다. x^255를 넘는 항은 부호가 바뀌어 앞으로 돌아옵니다. 크레이트는 이를 정수판 FFT인 수론 변환(NTT)으로 합니다. 이 페이지는 교과서식 곱셈을 쓰므로 숫자는 실제로 계산한 값이지만 크레이트와 바이트 단위로 같지는 않습니다. 크레이트는 A도 시드에서 뽑습니다. 여기서는 s와 e를 작은 범위에서 균등하게 뽑지만, ML-KEM은 중심 이항분포에서 뽑습니다.",
     "元素之間當多項式嚟乘，再用 x^256 + 1 約簡：過咗 x^255 嘅項會轉返去前面，正負號反轉。crate 用數論變換（整數版 FFT）嚟做。呢頁用最基本嘅直式乘法，所以啲數字係真計出嚟，但同 crate 嘅位元組唔會一樣；crate 仲會由種子抽 A。呢度 s 同 e 係喺細範圍入面均勻抽；ML-KEM 就係由中心二項分佈抽。"],
   "h3": ["3. ML-KEM: agreeing on a key (crate `ml-kem`)", "3. ML-KEM: 키 합의 (`ml-kem` 크레이트)", "3. ML-KEM：協商鑰匙（crate `ml-kem`）"],
   "p3a": [
@@ -330,25 +330,25 @@ const T = {
   "kem.title": ["Try it: send one bit", "해 보기: 비트 하나 보내기", "試下：傳一個位元"],
   "kem.help": [
     "Real numbers from a toy version with q = 3329 and four dimensions. Choose the bit, then raise the noise until decoding goes wrong.",
-    "q = 3329, 4차원의 장난감 버전에서 실제로 계산한 숫자입니다. 비트를 고르고, 복호가 틀릴 때까지 잡음을 올려 보세요.",
+    "q = 3329, 4차원의 장난감 버전에서 실제로 계산한 숫자입니다. 비트를 고르고, 디코딩이 틀릴 때까지 잡음을 올려 보세요.",
     "用 q = 3329、四維嘅玩具版本真係計出嚟嘅數字。揀個位元，再加大雜訊直到解碼出錯。"],
   "kem.noise": ["Noise size", "잡음 크기", "雜訊大細"],
   "kem.keygen": ["receiver: key", "받는 쪽: 키", "接收方：鑰匙"],
   "kem.enc": ["sender: ciphertext", "보내는 쪽: 암호문", "發送方：密文"],
-  "kem.dec": ["receiver: decode", "받는 쪽: 복호", "接收方：解碼"],
+  "kem.dec": ["receiver: decode", "받는 쪽: 디코딩", "接收方：解碼"],
   "kem.ok": [
     "Decoded m = {0}: correct. The leftover noise is {1}, well inside the q/4 = 832 margin.",
-    "복호 결과 m = {0}: 정답. 남은 잡음은 {1}로, 여유 q/4 = 832 안쪽입니다.",
+    "디코딩 결과 m = {0}: 정답. 남은 잡음({1})은 여유 q/4 = 832 안에 충분히 들어옵니다.",
     "解碼得 m = {0}：啱。剩低嘅雜訊係 {1}，喺 q/4 = 832 嘅餘地之內。"],
   "kem.close": [
     "Decoded m = {0}: correct, but the leftover noise is {1}, close to the q/4 = 832 limit.",
-    "복호 결과 m = {0}: 정답이지만 남은 잡음이 {1}로, 한계 q/4 = 832에 가깝습니다.",
+    "디코딩 결과 m = {0}: 정답이지만 남은 잡음({1})이 한계 q/4 = 832에 가깝습니다.",
     "解碼得 m = {0}：啱，但剩低嘅雜訊係 {1}，好近 q/4 = 832 個界限。"],
   "kem.fail": [
     "Decoded m = {0}: WRONG. The leftover noise {1} crossed q/4 = 832. ML-KEM-768, used here, keeps the noise so small that this happens with probability below 2^-164.",
-    "복호 결과 m = {0}: 틀림. 남은 잡음 {1}이 q/4 = 832를 넘었습니다. 이 프로젝트가 쓰는 ML-KEM-768은 잡음을 아주 작게 유지해 이런 일이 일어날 확률이 2^-164보다 낮습니다.",
+    "디코딩 결과 m = {0}: 틀림. 남은 잡음({1})이 q/4 = 832를 넘었습니다. 이 프로젝트가 쓰는 ML-KEM-768은 잡음을 아주 작게 유지해 이런 일이 일어날 확률이 2^-164보다 낮습니다.",
     "解碼得 m = {0}：錯。剩低嘅雜訊 {1} 過咗 q/4 = 832。呢個項目用嘅 ML-KEM-768 將雜訊保持得好細，出現呢種情況嘅機會低過 2^-164。"],
-  "kem.real": ["What the real one adds", "실제 구현에서 더해지는 것", "真嘢多咗啲乜"],
+  "kem.real": ["What the real one adds", "실제 구현에서 더해지는 것", "真嘢多咗啲咩"],
   "kem.real.d": [
     "Numbers become polynomials with 256 coefficients, and ML-KEM-768 works with vectors of three of them. The message rides in a single polynomial, one bit per coefficient, so one ciphertext carries a 256-bit message. Multiplication uses the number-theoretic transform to be fast. Public key 1184 bytes, ciphertext 1088 bytes.",
     "숫자가 계수 256개짜리 다항식이 되고, ML-KEM-768은 그런 다항식 3개짜리 벡터로 계산합니다. 메시지는 다항식 하나에 계수마다 1비트씩 실리므로 암호문 하나가 256비트 메시지를 실어 나릅니다. 곱셈은 수론 변환(NTT)으로 빠르게 합니다. 공개 키 1184바이트, 암호문 1088바이트입니다.",
@@ -356,9 +356,9 @@ const T = {
   "kem.fo": ["Why a forged ciphertext gets nowhere", "위조한 암호문이 통하지 않는 이유", "點解偽造密文冇用"],
   "kem.fo.d": [
     "After decoding, the crate encrypts the message again and compares with what it received. If they differ it returns a pseudorandom key and no error. An attacker who sends altered ciphertexts learns nothing from the reaction.",
-    "복호한 뒤 크레이트는 메시지를 다시 암호화해 받은 것과 비교합니다. 다르면 오류 없이 가짜 무작위 키를 돌려줍니다. 조작한 암호문을 보내는 공격자는 반응에서 아무것도 얻지 못합니다.",
-    "解碼之後，crate 會將訊息再加密一次，同收到嗰份比較。唔同嘅話就回一條偽隨機鑰匙，唔會報錯。送出改過密文嘅攻擊者，由反應學唔到嘢。"],
-  "h4": ["4. ML-DSA: signing (crate `ml-dsa`)", "4. ML-DSA: 서명 (`ml-dsa` 크레이트)", "4. ML-DSA：簽名（crate `ml-dsa`）"],
+    "디코딩한 뒤 크레이트는 메시지를 다시 암호화해 받은 것과 비교합니다. 다르면 오류 없이 의사 난수 키를 돌려줍니다. 조작한 암호문을 보내는 공격자는 반응에서 아무것도 얻지 못합니다.",
+    "解碼之後，crate 會將訊息再加密一次，同收到嗰份比較。唔同嘅話就回傳一條偽隨機鑰匙，唔會報錯。送出改過密文嘅攻擊者，由反應學唔到嘢。"],
+  "h4": ["4. ML-DSA: signing (crate `ml-dsa`)", "4. ML-DSA: 서명 (`ml-dsa` 크레이트)", "4. ML-DSA：簽署（crate `ml-dsa`）"],
   "p4a": [
     "The same lattice structure, with public key t = A·s1 + s2. A signature proves knowledge of the short secret without showing it.",
     "같은 격자 구조이고 공개 키는 t = A·s1 + s2입니다. 서명은 짧은 비밀을 보여 주지 않고 알고 있다는 것을 증명합니다.",
@@ -366,7 +366,7 @@ const T = {
   "dsa.1": [
     "**Mask.** Derive a fresh mask y and compute w = A·y. The standard lets y depend on new randomness; this project signs deterministically, so y is derived from the key and the message.",
     "**마스크.** 새 마스크 y를 유도해 w = A·y를 계산합니다. 표준은 y에 새 난수를 섞는 것도 허용하지만, 이 프로젝트는 결정적으로 서명하므로 y는 키와 메시지에서 유도됩니다.",
-    "**遮罩。** 推導一個新嘅遮罩 y，計 w = A·y。標準容許 y 加入新嘅隨機數；呢個項目用確定性簽名，所以 y 係由鑰匙同訊息推導出嚟。"],
+    "**遮罩。** 推導一個新嘅遮罩 y，計 w = A·y。標準容許 y 加入新嘅隨機數；呢個項目用確定性簽署，所以 y 係由鑰匙同訊息推導出嚟。"],
   "dsa.2": [
     "**Challenge.** Hash the message with the high bits of w to get c, a polynomial that is mostly zeros with a few ±1.",
     "**도전값.** 메시지와 w의 상위 비트를 해시해 c를 만듭니다. 대부분 0이고 ±1이 몇 개 있는 다항식입니다.",
@@ -374,7 +374,7 @@ const T = {
   "dsa.3": [
     "**Response, or start over.** Compute z = y + c·s1. If z is too large, or could show anything about s1, throw it away and go back to step 1. What is published then has a distribution that does not depend on the secret.",
     "**응답, 아니면 처음부터.** z = y + c·s1을 계산합니다. z가 너무 크거나 s1에 대해 무언가 드러낼 수 있으면 버리고 1단계로 돌아갑니다. 그래서 공개되는 값의 분포는 비밀과 무관합니다.",
-    "**回應，唔得就重嚟。** 計 z = y + c·s1。z 太大，或者有機會洩漏 s1，就掉咗佢返去第 1 步。咁公開出去嘅數值，分佈就同秘密無關。"],
+    "**回應，唔得就重嚟。** 計 z = y + c·s1。z 太大，或者有機會洩漏 s1，就掉咗佢返去第 1 步。噉公開出去嘅數值，分佈就同秘密無關。"],
   "dsa.4": [
     "**Verify.** A·z − c·t is almost w. The signature also carries a small hint that lets the verifier rebuild the exact high bits of w; it hashes again and accepts if c matches and z is small.",
     "**검증.** A·z − c·t는 w와 거의 같습니다. 서명에는 검증자가 w의 상위 비트를 정확히 복원할 수 있게 해 주는 작은 힌트도 들어 있습니다. 검증자는 다시 해시해 c가 일치하고 z가 작으면 받아들입니다.",
@@ -383,7 +383,7 @@ const T = {
     "Finding the key means solving learning with errors. Forging without the key means finding a short vector that satisfies a linear equation, a second lattice problem (SIS). ML-DSA-87: public key 2592 bytes, signature 4627 bytes.",
     "키를 알아내려면 LWE를 풀어야 합니다. 키 없이 위조하려면 선형 방정식을 만족하는 짧은 벡터를 찾아야 하는데, 이것은 또 다른 격자 문제(SIS)입니다. ML-DSA-87: 공개 키 2592바이트, 서명 4627바이트.",
     "搵條鑰匙即係要解 LWE。冇鑰匙偽造，就要搵一個滿足線性方程嘅短向量，呢個係另一個晶格問題（SIS）。ML-DSA-87：公鑰 2592 位元組，簽名 4627 位元組。"],
-  "h5": ["5. What the crates do, and what this project does", "5. 크레이트가 하는 일과 이 프로젝트가 하는 일", "5. crate 做乜，呢個項目做乜"],
+  "h5": ["5. What the crates do, and what this project does", "5. 크레이트가 하는 일과 이 프로젝트가 하는 일", "5. crate 做咩，呢個項目做咩"],
   "th.crate": ["The crates", "크레이트", "Crate"],
   "th.project": ["This project", "이 프로젝트", "呢個項目"],
   "h6": ["6. Limits", "6. 한계", "6. 限制"],
@@ -401,7 +401,7 @@ const T = {
     "**啲 crate 仲好新。** `ml-kem` 0.3 同 `ml-dsa` 0.1 跟足標準，但據我哋所知未有獨立審計。"],
   "foot": [
     "Standards: FIPS 203 (ML-KEM), FIPS 204 (ML-DSA). In this project: mcp/src/channel/handshake.rs and mcp/src/wallet.rs.",
-    "표준: FIPS 203 (ML-KEM), FIPS 204 (ML-DSA). 이 프로젝트에서는 mcp/src/channel/handshake.rs 와 mcp/src/wallet.rs.",
+    "표준: FIPS 203 (ML-KEM), FIPS 204 (ML-DSA). 이 프로젝트에서는 mcp/src/channel/handshake.rs와 mcp/src/wallet.rs.",
     "標準：FIPS 203（ML-KEM）、FIPS 204（ML-DSA）。喺呢個項目：mcp/src/channel/handshake.rs 同 mcp/src/wallet.rs。"],
 };
 const SPLIT = [
@@ -411,9 +411,9 @@ const SPLIT = [
    ["Requires both the Ed25519 and the ML-DSA signature", "Ed25519 서명과 ML-DSA 서명을 둘 다 요구하기", "要求 Ed25519 同 ML-DSA 兩個簽名都過"]],
   [["Encoding, and strict decoding: a coefficient must be below q", "인코딩과 엄격한 디코딩: 계수는 q보다 작아야 함", "編碼同嚴格解碼：係數一定要細過 q"],
    ["Hashes the whole handshake and binds it into the keys and signatures", "핸드셰이크 전체를 해시해 키와 서명에 묶기", "將成個握手做雜湊，綁入鑰匙同簽名"]],
-  [["Re-encryption check; rejection sampling", "재암호화 비교, 거부 표본추출", "再加密比較；拒絕抽樣"],
+  [["Re-encryption check; rejection sampling", "재암호화 비교, 기각 샘플링", "再加密比較；拒絕抽樣"],
    ["Numbers every record, so replays and reordering fail", "레코드마다 번호를 매겨 재전송과 순서 바꾸기를 막기", "每個記錄編號，重放同調亂次序都會失敗"]],
-  [["Wiping secrets from memory after use", "비밀값을 쓴 뒤 메모리에서 지우기", "用完將秘密喺記憶體抹走"],
+  [["Wiping secrets from memory after use", "비밀 값을 쓴 뒤 메모리에서 지우기", "用完將秘密喺記憶體抹走"],
    ["Wallet seeds from a mnemonic and index; key files", "니모닉과 인덱스에서 지갑 시드 유도, 키 파일", "由助記詞同索引推導錢包種子；鑰匙檔案"]],
 ];
 
