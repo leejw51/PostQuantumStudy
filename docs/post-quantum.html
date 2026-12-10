@@ -11,8 +11,10 @@
     --line: #1F2A37; --line2: #2B3B4E; --text: #E6EDF3; --soft: #B6C2CF; --muted: #8B9AAB;
     --mint: #5EEAD4; --blue: #7AA2FF; --amber: #FBBF24; --red: #F87171; --on: #06221F;
     --ease: cubic-bezier(.87, 0, .13, 1);
-    --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Apple SD Gothic Neo", "Noto Sans KR", "PingFang HK", "Noto Sans HK", sans-serif;
-    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    /* the same system font stack as the web console (web/frontend/index.html) */
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", "PingFang HK", "Noto Sans HK", "Microsoft JhengHei", sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Apple SD Gothic Neo", "Noto Sans KR", "PingFang HK", "Noto Sans HK", monospace;
+    --quick: .16s cubic-bezier(.2, .7, .3, 1);
   }
   @media (prefers-color-scheme: light) {
     :root:not([data-theme="dark"]) {
@@ -38,8 +40,8 @@
   code, .mono { font-family: var(--mono); font-size: 12.5px; }
   code { background: var(--well); border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; }
   .seg { display: inline-flex; border: 1px solid var(--line2); border-radius: 999px; padding: 3px; background: var(--well); }
-  .seg button, .tabs button { font: inherit; color: var(--soft); background: transparent; border: 0; cursor: pointer; padding: 6px 14px; border-radius: 999px; transition: background .35s var(--ease), color .35s var(--ease); }
-  .seg button[aria-pressed=true], .tabs button[aria-selected=true] { background: var(--mint); color: var(--on); font-weight: 600; }
+  .seg button, .tabs button { font: inherit; color: var(--soft); background: transparent; border: 0; cursor: pointer; padding: 6px 14px; border-radius: 999px; transition: background var(--quick), color var(--quick); }
+  .seg button[aria-pressed=true], .tabs button[aria-pressed=true] { background: var(--mint); color: var(--on); font-weight: 600; }
   .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0; }
   .tabs button { border: 1px solid var(--line2); }
   button:focus-visible, input:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
@@ -52,9 +54,9 @@
   .ctl label { color: var(--muted); font-size: 13px; }
   .ctl output { font: 600 13px var(--mono); color: var(--amber); min-width: 3ch; }
   input[type=range] { flex: 1 1 200px; max-width: 360px; accent-color: var(--mint); }
-  .btn { font: inherit; font-size: 13px; cursor: pointer; padding: 7px 14px; border-radius: 9px; border: 1px solid var(--line2); background: var(--raised); color: var(--text); transition: border-color .35s var(--ease), transform .5s var(--ease); }
-  .btn:hover { border-color: var(--mint); } .btn:active { transform: scale(.96); }
-  .verdict { font-weight: 600; margin: 10px 0 0; transition: color .4s var(--ease); }
+  .btn { font: inherit; font-size: 13px; cursor: pointer; padding: 7px 14px; border-radius: 9px; border: 1px solid var(--line2); background: var(--raised); color: var(--text); transition: border-color var(--quick), background var(--quick); }
+  .btn:hover { border-color: var(--mint); } .btn:active { background: var(--well); }
+  .verdict { font-weight: 600; margin: 10px 0 0; transition: color var(--quick); }
   .good { color: var(--mint); } .warn { color: var(--amber); } .bad { color: var(--red); }
   /* number line for the decoding step */
   .dial { position: relative; height: 54px; margin: 18px 6px 26px; }
@@ -72,9 +74,60 @@
   ol.steps li:last-child { border-bottom: 0; }
   ol.steps li::before { content: counter(s); position: absolute; left: 0; top: 10px; width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center; font: 600 12px var(--mono); color: var(--on); background: var(--mint); }
   ol.steps li b { color: var(--text); }
-  :root[data-embed] header { display: none; }
-  :root[data-embed] main { padding-top: 8px; }
-  :root[data-embed] .lead { margin-top: 0; }
+  /* Tables wider than the screen scroll sideways inside their card instead
+     of stacking one number per line; a shadow shows at the edge with more. */
+  .wide { overflow-x: auto;
+    background:
+      linear-gradient(90deg, var(--panel) 40%, transparent) left / 44px 100% no-repeat local,
+      linear-gradient(270deg, var(--panel) 40%, transparent) right / 44px 100% no-repeat local,
+      linear-gradient(90deg, color-mix(in srgb, var(--mint) 38%, transparent), transparent) left / 16px 100% no-repeat scroll,
+      linear-gradient(270deg, color-mix(in srgb, var(--mint) 38%, transparent), transparent) right / 16px 100% no-repeat scroll,
+      var(--panel); }
+  #shapes { min-width: 680px; }
+  #shapes td, #shapes th { white-space: nowrap; }
+  #split { min-width: 460px; }
+  @media (max-width: 600px) {
+    .card { padding: 14px; }
+    h1 { font-size: 24px; }
+    .formula { font-size: 12.5px; padding: 10px 11px; }
+    .seg button, .tabs button { padding: 6px 11px; }
+    input[type=range] { flex-basis: 100%; max-width: none; }
+    .dial { margin-left: 12px; margin-right: 12px; }
+  }
+  @media (pointer: coarse) {
+    .seg button, .tabs button, .btn { min-height: 44px; }
+    input[type=range] { min-height: 44px; }
+  }
+  /* Korean breaks between words, not inside them. */
+  :root:lang(ko) body { word-break: keep-all; overflow-wrap: break-word; }
+  /* Korean and Cantonese: no tiny letter-spaced capitals. */
+  :root:is(:lang(ko), :lang(yue)) th { font-size: 12px; letter-spacing: 0; text-transform: none; }
+  /* Inside the web console: its palette, its 14px text, no second title or
+     intro (the console shows its own), and the same small padding in both
+     embedded documents. The console sizes the frame to the content. */
+  :root[data-embed] {
+    --bg: #0A0E14; --panel: #0D1219; --well: #080B10; --raised: #141C27;
+    --line: #18212D; --line2: #26334A; --text: #E9EEF4; --soft: #AEBAC8; --muted: #8291A4;
+  }
+  :root[data-embed][data-theme="light"] {
+    --bg: #FBFCFD; --panel: #FFFFFF; --well: #F2F5F8; --raised: #E9EEF4;
+    --line: #DFE5EC; --line2: #C6D0DC; --text: #0E1620; --soft: #3B4858; --muted: #566578;
+    --mint: #0F766E; --blue: #2952CC; --amber: #8A5800; --red: #B42318; --on: #FFFFFF;
+  }
+  :root[data-embed] body { font-size: 14px; line-height: 1.6; }
+  :root[data-embed] header, :root[data-embed] .lead { display: none; }
+  :root[data-embed] main { max-width: none; padding: 16px 18px 18px; }
+  :root[data-embed] main > h2:first-of-type { margin-top: 0; }
+  :root[data-embed] h2 { font-size: 16.5px; margin-top: 30px; }
+  :root[data-embed] h3 { font-size: 14.5px; }
+  :root[data-embed] table { font-size: 13px; }
+  :root[data-embed] .formula { font-size: 13px; }
+  :root[data-embed] footer { margin-top: 26px; }
+  @media (max-width: 560px) { :root[data-embed] main { padding: 12px 12px 14px; } }
+  /* The short form on the console's first page (the frame is named
+     "pq-teaser"): the equation and one example to play with. */
+  :root[data-teaser] main > :not(.teaser) { display: none; }
+  :root[data-teaser] main > .card.teaser { margin-bottom: 0; }
   footer { margin-top: 44px; color: var(--muted); font-size: 13px; }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
@@ -83,7 +136,7 @@
 <main>
   <header>
     <h1 data-t="title"></h1>
-    <div class="seg" role="group" aria-label="Language">
+    <div class="seg" role="group" aria-label="Language" data-aria="lang">
       <button data-lang="en">English</button><button data-lang="ko">한국어</button><button data-lang="yue">廣東話</button>
     </div>
   </header>
@@ -94,14 +147,14 @@
   <p data-t="p1b"></p>
 
   <h2 data-t="h2"></h2>
-  <p data-t="p2a"></p>
-  <div class="formula"><u>b</u> = A · <b>s</b> + <i>e</i>   (mod q)</div>
+  <p class="teaser" data-t="p2a"></p>
+  <div class="formula teaser"><u>b</u> = A · <b>s</b> + <i>e</i>   (mod q)</div>
   <p data-t="ps1"></p>
   <div class="card">
     <h3 data-t="sh.title"></h3>
     <p data-t="sh.help"></p>
-    <div class="tabs" id="sets" role="tablist"></div>
-    <div style="overflow-x:auto"><table id="shapes"></table></div>
+    <div class="tabs" id="sets" role="group" data-aria="sh.sets"></div>
+    <div class="wide" tabindex="0" role="region" data-aria="sh.title"><table id="shapes"></table></div>
     <div class="ctl"><button class="btn" id="sh-new" data-t="again"></button><span class="mono" id="sh-count" style="color:var(--muted)"></span></div>
     <div class="formula" id="sh-eq"></div>
     <p id="sh-bytes"></p>
@@ -112,7 +165,7 @@
   </div>
 
   <p data-t="p2b"></p>
-  <div class="card">
+  <div class="card teaser">
     <h3 data-t="lwe.title"></h3>
     <p data-t="lwe.help"></p>
     <div class="ctl">
@@ -133,7 +186,7 @@
     <h3 data-t="kem.title"></h3>
     <p data-t="kem.help"></p>
     <div class="ctl">
-      <span class="seg" role="group"><button id="bit0" data-bit="0">m = 0</button><button id="bit1" data-bit="1">m = 1</button></span>
+      <span class="seg" role="group" data-aria="kem.bit"><button id="bit0" data-bit="0">m = 0</button><button id="bit1" data-bit="1">m = 1</button></span>
       <label for="knoise" data-t="kem.noise"></label>
       <input id="knoise" type="range" min="1" max="40" value="2" step="1">
       <output id="knoise-out">2</output>
@@ -160,7 +213,7 @@
   <p data-t="p4b"></p>
 
   <h2 data-t="h5"></h2>
-  <div class="card" style="overflow-x:auto"><table id="split"></table></div>
+  <div class="card wide" tabindex="0" role="region" data-aria="h5"><table id="split"></table></div>
 
   <h2 data-t="h6"></h2>
   <div class="card"><ol class="steps">
@@ -234,16 +287,19 @@ const T = {
     "파라미터 세트를 고르세요. 이 페이지가 A, s, e를 실제 크기로 뽑고 다항식 곱셈으로 b = A·s + e를 브라우저에서 직접 계산합니다. 각 행은 앞의 계수 여섯 개를 보여 줍니다.",
     "揀一組參數。呢頁會用真實大細抽 A、s、e，再喺你個瀏覽器用多項式乘法計 b = A·s + e。每行顯示頭六個係數。"],
   "sh.sym": ["Symbol", "기호", "符號"],
-  "sh.shape": ["Shape", "Shape", "Shape"],
+  "sh.shape": ["Shape", "형태 (shape)", "形狀 (shape)"],
+  "sh.sets": ["Parameter set", "파라미터 세트", "參數組"],
+  "kem.bit": ["Message bit", "메시지 비트", "訊息位元"],
+  "lang": ["Language", "언어", "語言"],
   "sh.range": ["Values", "값의 범위", "數值範圍"],
   "sh.type": ["Stored as", "저장 자료형", "儲存類型"],
   "sh.first": ["First six coefficients of the first polynomial", "첫 다항식의 앞 계수 여섯 개", "第一個多項式頭六個係數"],
   "sh.uniform": ["uniform 0 … {0}", "균등 0 … {0}", "均勻 0 … {0}"],
   "sh.small": ["small: −{0} … {0}", "작음: −{0} … {0}", "細：−{0} … {0}"],
   "sh.count": [
-    "A holds {0} numbers; computing b took {1} multiplications",
-    "A에는 숫자가 {0}개 있고, b 계산에 곱셈 {1}번을 했습니다",
-    "A 有 {0} 個數；計 b 用咗 {1} 次乘法"],
+    "A holds {0} numbers; computing b took up to {1} multiplications (zero coefficients of s are skipped)",
+    "A에는 숫자가 {0}개 있고, b 계산에 곱셈을 최대 {1}번 했습니다 (s의 계수가 0이면 건너뜁니다)",
+    "A 有 {0} 個數；計 b 最多用咗 {1} 次乘法（s 入面係 0 嘅係數會跳過）"],
   "sh.eqhead": ["coefficient 0 of b[0], term by term", "b[0]의 0번 계수를 항별로", "b[0] 第 0 個係數，逐項睇"],
   "sh.kem": [
     "Public key = {0} × 256 coefficients × 12 bits = {1} bytes, plus the 32-byte seed of A = **{2} bytes**. A itself is never sent: both sides rebuild it from the seed.",
@@ -260,9 +316,9 @@ const T = {
     "兩邊要計到一模一樣嘅位元，而且運算時間唔可以隨秘密數值改變，所以唔用 float。一個係數喺 ML-KEM（q = 3329）要 12 位元，喺 ML-DSA（q = 8380417）要 23 位元。crate 分別用 `u16` 同 `u32` 儲存。協定入面啲 32 位元組數值係種子同共享秘密，唔係係數。"],
   "sh.mul": ["The product is not element by element", "곱셈은 원소별 곱이 아닙니다", "乘法唔係逐個元素乘"],
   "sh.mul.d": [
-    "Entries are multiplied as polynomials and reduced by x^256 + 1: a term that passes x^255 wraps around with its sign flipped. The crates do this with the number-theoretic transform, an integer FFT. This page uses the plain schoolbook method, so its numbers are honest but not byte-compatible with the crates, which also draw A from a seed.",
-    "원소끼리는 다항식으로 곱하고 x^256 + 1로 줄입니다. x^255를 넘는 항은 부호가 바뀌어 앞으로 돌아옵니다. 크레이트는 이를 정수판 FFT인 수론 변환(NTT)으로 합니다. 이 페이지는 교과서식 곱셈을 쓰므로 숫자는 정직하지만 크레이트와 바이트 단위로 같지는 않습니다. 크레이트는 A도 시드에서 뽑습니다.",
-    "元素之間當多項式嚟乘，再用 x^256 + 1 約簡：過咗 x^255 嘅項會轉返去前面，正負號反轉。crate 用數論變換（整數版 FFT）嚟做。呢頁用最基本嘅直式乘法，所以啲數字係真計出嚟，但同 crate 嘅位元組唔會一樣；crate 仲會由種子抽 A。"],
+    "Entries are multiplied as polynomials and reduced by x^256 + 1: a term that passes x^255 wraps around with its sign flipped. The crates do this with the number-theoretic transform, an integer FFT. This page uses the plain schoolbook method, so its numbers are honest but not byte-compatible with the crates, which also draw A from a seed. Here s and e are drawn uniformly from their small range; ML-KEM draws them from a centred binomial distribution.",
+    "원소끼리는 다항식으로 곱하고 x^256 + 1로 줄입니다. x^255를 넘는 항은 부호가 바뀌어 앞으로 돌아옵니다. 크레이트는 이를 정수판 FFT인 수론 변환(NTT)으로 합니다. 이 페이지는 교과서식 곱셈을 쓰므로 숫자는 정직하지만 크레이트와 바이트 단위로 같지는 않습니다. 크레이트는 A도 시드에서 뽑습니다. 여기서는 s와 e를 작은 범위에서 균등하게 뽑지만, ML-KEM은 중심 이항분포에서 뽑습니다.",
+    "元素之間當多項式嚟乘，再用 x^256 + 1 約簡：過咗 x^255 嘅項會轉返去前面，正負號反轉。crate 用數論變換（整數版 FFT）嚟做。呢頁用最基本嘅直式乘法，所以啲數字係真計出嚟，但同 crate 嘅位元組唔會一樣；crate 仲會由種子抽 A。呢度 s 同 e 係喺細範圍入面均勻抽；ML-KEM 就係由中心二項分佈抽。"],
   "h3": ["3. ML-KEM: agreeing on a key (crate `ml-kem`)", "3. ML-KEM: 키 합의 (`ml-kem` 크레이트)", "3. ML-KEM：協商鑰匙（crate `ml-kem`）"],
   "p3a": [
     "The receiver publishes t = A·s + e. The sender hides a message bit by adding q/2 to a noisy value only the receiver can cancel. The receiver subtracts, and what is left is either near 0 or near q/2.",
@@ -286,14 +342,14 @@ const T = {
     "복호 결과 m = {0}: 정답이지만 남은 잡음이 {1}로, 한계 q/4 = 832에 가깝습니다.",
     "解碼得 m = {0}：啱，但剩低嘅雜訊係 {1}，好近 q/4 = 832 個界限。"],
   "kem.fail": [
-    "Decoded m = {0}: WRONG. The leftover noise {1} crossed q/4 = 832. Real ML-KEM keeps the noise so small that this happens with probability below 2^-164.",
-    "복호 결과 m = {0}: 틀림. 남은 잡음 {1}이 q/4 = 832를 넘었습니다. 실제 ML-KEM은 잡음을 아주 작게 유지해 이런 일이 일어날 확률이 2^-164보다 낮습니다.",
-    "解碼得 m = {0}：錯。剩低嘅雜訊 {1} 過咗 q/4 = 832。真正嘅 ML-KEM 將雜訊保持得好細，出現呢種情況嘅機會低過 2^-164。"],
+    "Decoded m = {0}: WRONG. The leftover noise {1} crossed q/4 = 832. ML-KEM-768, used here, keeps the noise so small that this happens with probability below 2^-164.",
+    "복호 결과 m = {0}: 틀림. 남은 잡음 {1}이 q/4 = 832를 넘었습니다. 이 프로젝트가 쓰는 ML-KEM-768은 잡음을 아주 작게 유지해 이런 일이 일어날 확률이 2^-164보다 낮습니다.",
+    "解碼得 m = {0}：錯。剩低嘅雜訊 {1} 過咗 q/4 = 832。呢個項目用嘅 ML-KEM-768 將雜訊保持得好細，出現呢種情況嘅機會低過 2^-164。"],
   "kem.real": ["What the real one adds", "실제 구현에서 더해지는 것", "真嘢多咗啲乜"],
   "kem.real.d": [
-    "Numbers become polynomials with 256 coefficients, and ML-KEM-768 uses vectors of three of them, so one ciphertext carries a 256-bit message. Multiplication uses the number-theoretic transform to be fast. Public key 1184 bytes, ciphertext 1088 bytes.",
-    "숫자가 계수 256개짜리 다항식이 되고, ML-KEM-768은 그런 다항식 3개짜리 벡터를 쓰므로 암호문 하나가 256비트 메시지를 실어 나릅니다. 곱셈은 수론 변환(NTT)으로 빠르게 합니다. 공개 키 1184바이트, 암호문 1088바이트입니다.",
-    "數字變成有 256 個係數嘅多項式，ML-KEM-768 用三個多項式組成嘅向量，所以一份密文載到 256 位元嘅訊息。乘法用數論變換（NTT）加快。公鑰 1184 位元組，密文 1088 位元組。"],
+    "Numbers become polynomials with 256 coefficients, and ML-KEM-768 works with vectors of three of them. The message rides in a single polynomial, one bit per coefficient, so one ciphertext carries a 256-bit message. Multiplication uses the number-theoretic transform to be fast. Public key 1184 bytes, ciphertext 1088 bytes.",
+    "숫자가 계수 256개짜리 다항식이 되고, ML-KEM-768은 그런 다항식 3개짜리 벡터로 계산합니다. 메시지는 다항식 하나에 계수마다 1비트씩 실리므로 암호문 하나가 256비트 메시지를 실어 나릅니다. 곱셈은 수론 변환(NTT)으로 빠르게 합니다. 공개 키 1184바이트, 암호문 1088바이트입니다.",
+    "數字變成有 256 個係數嘅多項式，ML-KEM-768 用三個多項式組成嘅向量嚟計。訊息放喺一個多項式入面，每個係數載一個位元，所以一份密文載到 256 位元嘅訊息。乘法用數論變換（NTT）加快。公鑰 1184 位元組，密文 1088 位元組。"],
   "kem.fo": ["Why a forged ciphertext gets nowhere", "위조한 암호문이 통하지 않는 이유", "點解偽造密文冇用"],
   "kem.fo.d": [
     "After decoding, the crate encrypts the message again and compares with what it received. If they differ it returns a pseudorandom key and no error. An attacker who sends altered ciphertexts learns nothing from the reaction.",
@@ -305,9 +361,9 @@ const T = {
     "같은 격자 구조이고 공개 키는 t = A·s1 + s2입니다. 서명은 짧은 비밀을 보여 주지 않고 알고 있다는 것을 증명합니다.",
     "同一種晶格結構，公鑰係 t = A·s1 + s2。簽名證明你知道個短秘密，但唔使攞出嚟。"],
   "dsa.1": [
-    "**Mask.** Pick a fresh random y and compute w = A·y.",
-    "**마스크.** 새 무작위 y를 뽑아 w = A·y를 계산합니다.",
-    "**遮罩。** 抽一個新嘅隨機 y，計 w = A·y。"],
+    "**Mask.** Derive a fresh mask y and compute w = A·y. The standard lets y depend on new randomness; this project signs deterministically, so y is derived from the key and the message.",
+    "**마스크.** 새 마스크 y를 유도해 w = A·y를 계산합니다. 표준은 y에 새 난수를 섞는 것도 허용하지만, 이 프로젝트는 결정적으로 서명하므로 y는 키와 메시지에서 유도됩니다.",
+    "**遮罩。** 推導一個新嘅遮罩 y，計 w = A·y。標準容許 y 加入新嘅隨機數；呢個項目用確定性簽名，所以 y 係由鑰匙同訊息推導出嚟。"],
   "dsa.2": [
     "**Challenge.** Hash the message with the high bits of w to get c, a polynomial that is mostly zeros with a few ±1.",
     "**도전값.** 메시지와 w의 상위 비트를 해시해 c를 만듭니다. 대부분 0이고 ±1이 몇 개 있는 다항식입니다.",
@@ -317,9 +373,9 @@ const T = {
     "**응답, 아니면 처음부터.** z = y + c·s1을 계산합니다. z가 너무 크거나 s1에 대해 무언가 드러낼 수 있으면 버리고 1단계로 돌아갑니다. 그래서 공개되는 값의 분포는 비밀과 무관합니다.",
     "**回應，唔得就重嚟。** 計 z = y + c·s1。z 太大，或者有機會洩漏 s1，就掉咗佢返去第 1 步。咁公開出去嘅數值，分佈就同秘密無關。"],
   "dsa.4": [
-    "**Verify.** A·z − c·t is almost w, so the verifier rebuilds the high bits, hashes again, and accepts if c matches and z is small.",
-    "**검증.** A·z − c·t는 w와 거의 같으므로, 검증자는 상위 비트를 복원해 다시 해시하고 c가 일치하며 z가 작으면 받아들입니다.",
-    "**驗證。** A·z − c·t 差唔多等於 w，所以驗證者砌返啲高位元、再做雜湊，c 啱而且 z 夠細就接受。"],
+    "**Verify.** A·z − c·t is almost w. The signature also carries a small hint that lets the verifier rebuild the exact high bits of w; it hashes again and accepts if c matches and z is small.",
+    "**검증.** A·z − c·t는 w와 거의 같습니다. 서명에는 검증자가 w의 상위 비트를 정확히 복원할 수 있게 해 주는 작은 힌트도 들어 있습니다. 검증자는 다시 해시해 c가 일치하고 z가 작으면 받아들입니다.",
+    "**驗證。** A·z − c·t 差唔多等於 w。簽名入面仲帶住一個細細嘅提示，等驗證者可以準確砌返 w 嘅高位元；之後再做雜湊，c 啱而且 z 夠細就接受。"],
   "p4b": [
     "Finding the key means solving learning with errors. Forging without the key means finding a short vector that satisfies a linear equation, a second lattice problem (SIS). ML-DSA-87: public key 2592 bytes, signature 4627 bytes.",
     "키를 알아내려면 LWE를 풀어야 합니다. 키 없이 위조하려면 선형 방정식을 만족하는 짧은 벡터를 찾아야 하는데, 이것은 또 다른 격자 문제(SIS)입니다. ML-DSA-87: 공개 키 2592바이트, 서명 4627바이트.",
@@ -441,11 +497,14 @@ function drawShapes() {
   const tabs = document.getElementById("sets");
   tabs.replaceChildren();
   SETS.forEach((set, i) => {
+    // Plain toggle buttons: each is reached with Tab and says if it is the pressed one.
     const btn = document.createElement("button");
     btn.textContent = set.name;
-    btn.setAttribute("role", "tab");
-    btn.setAttribute("aria-selected", i === setIndex);
-    btn.addEventListener("click", () => { setIndex = i; newShapes(); drawShapes(); });
+    btn.setAttribute("aria-pressed", i === setIndex);
+    btn.addEventListener("click", () => {
+      setIndex = i; newShapes(); drawShapes();
+      const again = tabs.children[i]; if (again) again.focus();
+    });
     tabs.append(btn);
   });
   const six = (v) => v.slice(0, 6).join(", ") + ", …";
@@ -519,6 +578,7 @@ function applyLang() {
   document.documentElement.lang = LANGS[lang];
   document.title = T.title[lang];
   for (const el of document.querySelectorAll("[data-t]")) el.innerHTML = rich(t(el.dataset.t));
+  for (const el of document.querySelectorAll("[data-aria]")) el.setAttribute("aria-label", t(el.dataset.aria).replace(/[`*]/g, ""));
   for (const b of document.querySelectorAll("[data-lang]")) b.setAttribute("aria-pressed", b.dataset.lang === LANGS[lang]);
   document.getElementById("split").innerHTML =
     `<tr><th>${esc(t("th.crate"))}</th><th>${esc(t("th.project"))}</th></tr>` +
@@ -551,6 +611,9 @@ for (const b of document.querySelectorAll("[data-bit]")) b.addEventListener("cli
 window.addEventListener("hashchange", () => { const h = location.hash.slice(1); if (LANGS.includes(h)) { lang = LANGS.indexOf(h); applyLang(); } });
 
 if (new URLSearchParams(location.search).get("embed")) document.documentElement.dataset.embed = "1";
+// The console's first page frames this document under the name "pq-teaser"
+// and gets the short form: the equation and one example.
+if (window.name === "pq-teaser") document.documentElement.dataset.teaser = "1";
 const theme = new URLSearchParams(location.search).get("theme");
 if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
 newLwe(); newKem(); newShapes();
