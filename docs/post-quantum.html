@@ -11,7 +11,7 @@
     --line: #1F2A37; --line2: #2B3B4E; --text: #E6EDF3; --soft: #B6C2CF; --muted: #8B9AAB;
     --mint: #5EEAD4; --blue: #7AA2FF; --amber: #FBBF24; --red: #F87171; --on: #06221F;
     --ease: cubic-bezier(.87, 0, .13, 1);
-    /* the same system font stack as the web console (web/frontend/index.html) */
+    /* the same system font stack as the web console (web/frontend/style/input.css) */
     --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", "PingFang HK", "Noto Sans HK", "Microsoft JhengHei", sans-serif;
     --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Apple SD Gothic Neo", "Noto Sans KR", "PingFang HK", "Noto Sans HK", monospace;
     --quick: .16s cubic-bezier(.2, .7, .3, 1);
@@ -105,18 +105,121 @@
   :root:lang(ko) body { word-break: keep-all; overflow-wrap: break-word; }
   /* Korean and Cantonese: no tiny letter-spaced capitals. */
   :root:is(:lang(ko), :lang(yue)) th { font-size: 12px; letter-spacing: 0; text-transform: none; }
+  /* ---- the idea in plain words */
+  .plain-steps { list-style: none; margin: 10px 0 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  @media (max-width: 720px) { .plain-steps { grid-template-columns: minmax(0, 1fr); } }
+  .plain-steps li { display: flex; flex-direction: column; gap: 4px; padding: 14px; border-radius: 12px; background: var(--well); border: 1px solid var(--line); color: var(--soft); font-size: 13.5px;
+    opacity: 0; transform: translateY(10px); transition: opacity .5s ease, transform .7s cubic-bezier(.2,.8,.2,1); }
+  .plain.in .plain-steps li { opacity: 1; transform: none; }
+  .plain.in .plain-steps li:nth-child(2) { transition-delay: .25s; } .plain.in .plain-steps li:nth-child(3) { transition-delay: .5s; }
+  .plain-steps b { color: var(--text); font-size: 14.5px; }
+  .plain-art { position: relative; height: 54px; margin-bottom: 6px; display: flex; align-items: center; }
+  .plain-art i { font: 700 italic 24px var(--mono); width: 44px; height: 44px; display: grid; place-items: center; border-radius: 12px; color: var(--on); background: var(--mint); box-shadow: 0 0 18px color-mix(in srgb, var(--mint) 45%, transparent); }
+  .a1 i { animation: breathe 3s ease-in-out infinite; }
+  @keyframes breathe { 50% { transform: scale(1.08); } }
+  .a2 i { filter: blur(0); animation: smudge 3.2s ease-in-out infinite; }
+  @keyframes smudge { 0%, 20% { filter: blur(0); } 50%, 80% { filter: blur(2.5px); } }
+  .a2 em { position: absolute; width: 6px; height: 6px; border-radius: 50%; background: var(--amber); left: 20px; top: 24px; animation: jitter 1.6s ease-in-out infinite; }
+  .a2 em:nth-of-type(2) { animation-delay: -.5s; } .a2 em:nth-of-type(3) { animation-delay: -1.1s; }
+  @keyframes jitter { 0% { transform: translate(0, 0); opacity: 0; } 30% { opacity: 1; } 100% { transform: translate(34px, -16px); opacity: 0; } }
+  .a3 { gap: 5px; }
+  .a3 s { width: 8px; border-radius: 3px; background: color-mix(in srgb, var(--blue) 65%, transparent); animation: dims 2.4s ease-in-out infinite; height: 14px; }
+  .a3 s:nth-child(2) { animation-delay: .1s; } .a3 s:nth-child(3) { animation-delay: .2s; } .a3 s:nth-child(4) { animation-delay: .3s; } .a3 s:nth-child(5) { animation-delay: .4s; } .a3 s:nth-child(6) { animation-delay: .5s; }
+  @keyframes dims { 50% { height: 44px; background: var(--blue); } }
+  .plain-sum { margin: 12px 0 0; padding: 10px 14px; border-radius: 10px; background: color-mix(in srgb, var(--mint) 10%, transparent); border: 1px solid color-mix(in srgb, var(--mint) 30%, transparent); color: var(--text); max-width: none; }
+  @media (prefers-reduced-motion: reduce) { .plain-steps li { opacity: 1; transform: none; transition: none; } .plain-art *, .a1 i, .a2 i { animation: none !important; } }
+
+  /* ---- how many bytes is one number */
+  .bits-value { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; margin: 14px 0 8px; }
+  .bits-label { color: var(--muted); font-size: 13px; }
+  #bits-num { font: 700 28px/1 var(--mono); color: var(--mint); font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+  .bits-of { font: 12.5px var(--mono); color: var(--muted); }
+  .bitrow { position: relative; display: flex; gap: 10px; flex-wrap: wrap; margin: 6px 0 2px; perspective: 600px; }
+  .byte { display: flex; flex-direction: column; gap: 4px; }
+  .byte-cells { position: static; display: flex; gap: 3px; padding: 4px; border-radius: 9px; border: 1px solid var(--line2); background: var(--well); }
+  .byte-name { font: 10.5px var(--mono); color: var(--muted); text-align: center; }
+  .bit { width: 22px; height: 30px; border-radius: 5px; display: grid; place-items: center; font: 600 12px var(--mono);
+    color: var(--muted); border: 1px solid var(--line); background: var(--panel);
+    transform: rotateX(90deg); opacity: 0; transition: transform .5s cubic-bezier(.34,1.56,.64,1), opacity .3s ease, background .3s, color .3s, border-color .3s; }
+  .bit.in { transform: none; opacity: 1; }
+  .bit.one { background: var(--mint); color: var(--on); border-color: transparent; box-shadow: 0 0 10px color-mix(in srgb, var(--mint) 45%, transparent); }
+  .bit.zero { color: var(--soft); }
+  .bit.spare { background: repeating-linear-gradient(135deg, transparent 0 4px, color-mix(in srgb, var(--muted) 22%, transparent) 4px 6px); color: color-mix(in srgb, var(--muted) 70%, transparent); border-style: dashed; box-shadow: none; }
+  @media (max-width: 600px) { .bit { width: 15px; height: 24px; font-size: 10px; border-radius: 4px; } .byte-cells { gap: 2px; padding: 3px; } .bitrow { gap: 6px; } }
+  .bitbrace { position: relative; height: 34px; margin-bottom: 6px; }
+  .brace { position: absolute; top: 4px; height: 10px; border: 2px solid currentColor; border-top: 0; border-radius: 0 0 8px 8px; opacity: 0; transform: scaleX(.2); transition: opacity .4s ease .2s, transform .6s cubic-bezier(.2,.8,.2,1) .2s, left .6s cubic-bezier(.2,.8,.2,1), width .6s cubic-bezier(.2,.8,.2,1); }
+  .brace.in { opacity: 1; transform: none; }
+  .brace span { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); white-space: nowrap; font: 600 11.5px var(--mono); }
+  .brace.used { color: var(--mint); } .brace.spare { color: var(--muted); }
+  .wire { position: relative; margin: 10px 0 6px; padding: 12px; border-radius: 12px; background: var(--well); border: 1px solid var(--line); overflow: hidden; }
+  .wire-row { position: relative; height: 26px; }
+  .wire-bytes { display: flex; margin-top: 8px; }
+  .wire-byte { flex: none; height: 26px; border: 1px solid var(--line2); border-radius: 6px; display: grid; place-items: center; font: 10.5px var(--mono); color: var(--muted); }
+  .chunk { position: absolute; top: 0; height: 26px; border-radius: 6px; display: grid; place-items: center; font: 600 11px var(--mono); color: var(--on);
+    transition: transform .9s cubic-bezier(.34,1.3,.5,1), opacity .4s ease; box-shadow: 0 4px 14px -6px rgb(0 0 0 / .5); }
+  .chunk.c0 { background: var(--mint); } .chunk.c1 { background: var(--blue); } .chunk.c2 { background: var(--amber); } .chunk.c3 { background: color-mix(in srgb, var(--mint) 50%, var(--blue)); }
+
+  /* ---- the attacker solves the equations */
+  .lwe-grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 16px; align-items: start; margin-top: 8px; }
+  @media (max-width: 720px) { .lwe-grid { grid-template-columns: minmax(0, 1fr); } }
+  .lwe-secret { font: 13px var(--mono); color: var(--soft); margin: 4px 0 6px; }
+  .lwe-secret b { color: var(--mint); }
+  .eqs { display: flex; flex-direction: column; gap: 4px; white-space: pre; }
+  .eq { position: relative; padding: 3px 8px; margin: 0 -8px; border-radius: 7px; transition: background .35s ease, box-shadow .35s ease, opacity .35s ease; }
+  .eq::before { content: attr(data-n); display: inline-block; width: 1.6em; color: var(--muted); font-size: 11px; }
+  .eq.focus { background: color-mix(in srgb, var(--blue) 14%, transparent); box-shadow: inset 3px 0 0 var(--blue); }
+  .eq.check { background: color-mix(in srgb, var(--amber) 14%, transparent); box-shadow: inset 3px 0 0 var(--amber); }
+  .eq.dim { opacity: .45; }
+  .eq .e, .eq .b { display: inline-block; transition: color .3s; }
+  .bump { animation: bump .55s cubic-bezier(.34,1.56,.64,1); }
+  @keyframes bump { 30% { transform: scale(1.35); filter: brightness(1.4); } }
+  .shake { animation: shake .5s cubic-bezier(.36,.07,.19,.97); }
+  .fadein { animation: fadein .6s cubic-bezier(.2,.8,.2,1); }
+  @keyframes fadein { from { opacity: 0; transform: translateY(6px); } }
+  @keyframes shake { 20%, 60% { transform: translateX(-4px); } 40%, 80% { transform: translateX(4px); } }
+  .lwe-steps { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+  .lwe-steps li { position: relative; padding: 9px 12px 9px 40px; border-radius: 10px; border: 1px solid var(--line); background: var(--well);
+    opacity: .35; transform: translateY(6px); transition: opacity .4s ease, transform .5s cubic-bezier(.2,.8,.2,1), border-color .3s; }
+  .lwe-steps li.on { opacity: 1; transform: none; }
+  .lwe-steps li.ok { border-color: color-mix(in srgb, var(--mint) 55%, var(--line)); }
+  .lwe-steps li.no { border-color: color-mix(in srgb, var(--red) 55%, var(--line)); }
+  .lwe-steps li::before { content: attr(data-step); position: absolute; left: 11px; top: 9px; width: 20px; height: 20px; border-radius: 6px; display: grid; place-items: center; font: 600 11px var(--mono); color: var(--on); background: var(--blue); }
+  .lwe-steps li[data-step="2"]::before { background: var(--amber); }
+  .lwe-step-t { display: block; font-size: 12.5px; color: var(--muted); }
+  .lwe-step-v { display: block; font: 13.5px/1.6 var(--mono); color: var(--text); white-space: pre-wrap; min-height: 1.6em; }
+  .tag { display: inline-block; padding: 0 6px; margin-left: 4px; border-radius: 5px; font: 600 11.5px var(--mono); }
+  .tag.ok { color: var(--mint); background: color-mix(in srgb, var(--mint) 15%, transparent); }
+  .tag.no { color: var(--red); background: color-mix(in srgb, var(--red) 15%, transparent); }
+  .lwe-plane { margin: 0; }
+  .lwe-plane canvas { display: block; width: 100%; aspect-ratio: 1; border-radius: 12px; background: var(--well); border: 1px solid var(--line); }
+  .lwe-plane figcaption { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 8px; font-size: 11.5px; color: var(--muted); }
+  .lwe-plane figcaption > span { display: inline-flex; align-items: center; gap: 5px; }
+  .k { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+  .k.r1 { background: var(--blue); } .k.r2 { background: color-mix(in srgb, var(--blue) 45%, var(--mint)); } .k.r3 { background: var(--amber); }
+  .k.st { background: transparent; border: 2px solid var(--mint); } .k.gs { background: var(--red); border-radius: 2px; transform: rotate(45deg); }
+  .lwe-plane-note { font-size: 13px; color: var(--muted); margin-top: 10px; }
+  .lwe-search { margin-top: 10px; padding: 12px 14px; border-radius: 10px; background: var(--well); border: 1px solid var(--line); font-size: 13.5px; color: var(--soft); opacity: 0; transform: translateY(6px); transition: opacity .5s ease, transform .6s cubic-bezier(.2,.8,.2,1); }
+  .lwe-search.on { opacity: 1; transform: none; }
+  .lwe-search .big { font: 700 20px var(--mono); color: var(--amber); font-variant-numeric: tabular-nums; }
+  .lwe-search .big.huge { color: var(--red); }
+  .lwe-search .row { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 16px; padding: 4px 0; }
+  .lwe-search .row + .row { border-top: 1px dashed var(--line); }
+  @media (prefers-reduced-motion: reduce) { .bit, .brace, .chunk, .lwe-steps li, .lwe-search, .eq { transition: none !important; } .bump, .shake { animation: none !important; } }
+
   /* Inside the web console: its palette, its 14px text, no second title or
      intro (the console shows its own), and the same small padding in both
      embedded documents. The console sizes the frame to the content. */
   :root[data-embed] {
-    --bg: #0A0E14; --panel: #0D1219; --well: #080B10; --raised: #141C27;
-    --line: #18212D; --line2: #26334A; --text: #E9EEF4; --soft: #AEBAC8; --muted: #8291A4;
+    --bg: #1C1C1E; --panel: #242426; --well: #141416; --raised: #2C2C2E;
+    --line: #333336; --line2: #48484A; --text: #F5F5F7; --soft: #C7C7CC; --muted: #8E8E93;
+    --mint: #5EEAD4; --blue: #7AA2FF; --amber: #FF9F0A; --red: #FF453A;
   }
   :root[data-embed][data-theme="light"] {
-    --bg: #FBFCFD; --panel: #FFFFFF; --well: #F2F5F8; --raised: #E9EEF4;
-    --line: #DFE5EC; --line2: #C6D0DC; --text: #0E1620; --soft: #3B4858; --muted: #566578;
-    --mint: #0F766E; --blue: #2952CC; --amber: #8A5800; --red: #B42318; --on: #FFFFFF;
+    --bg: #FFFFFF; --panel: #FFFFFF; --well: #F2F2F7; --raised: #E5E5EA;
+    --line: #E5E5EA; --line2: #D1D1D6; --text: #1C1C1E; --soft: #3C3C43; --muted: #6C6C70;
+    --mint: #0D9488; --blue: #3B6CF6; --amber: #C2410C; --red: #DC2626; --on: #FFFFFF;
   }
+  :root[data-embed] { background: var(--bg); }
   :root[data-embed] body { font-size: 14px; line-height: 1.6; }
   :root[data-embed] header, :root[data-embed] .lead { display: none; }
   :root[data-embed] main { max-width: none; padding: 16px 18px 18px; }
@@ -150,9 +253,32 @@
   <p data-t="p1b"></p>
 
   <h2 data-t="h2"></h2>
+  <div class="card plain teaser" id="plain">
+    <h3 data-t="plain.title"></h3>
+    <ol class="plain-steps">
+      <li><span class="plain-art a1" aria-hidden="true"><i>s</i></span><b data-t="plain.1h"></b><span data-t="plain.1"></span></li>
+      <li><span class="plain-art a2" aria-hidden="true"><i>s</i><em></em><em></em><em></em></span><b data-t="plain.2h"></b><span data-t="plain.2"></span></li>
+      <li><span class="plain-art a3" aria-hidden="true"><s></s><s></s><s></s><s></s><s></s><s></s></span><b data-t="plain.3h"></b><span data-t="plain.3"></span></li>
+    </ol>
+    <p class="plain-sum" data-t="plain.sum"></p>
+  </div>
   <p class="teaser" data-t="p2a"></p>
   <div class="formula teaser"><u>b</u> = A · <b>s</b> + <i>e</i>   (mod q)</div>
   <p data-t="ps1"></p>
+  <div class="card bits" id="bits">
+    <h3 data-t="bits.title"></h3>
+    <p data-t="bits.help"></p>
+    <div class="ctl">
+      <span class="seg" role="group" data-aria="bits.title"><button data-bits="0">ML-KEM · q = 3329</button><button data-bits="1">ML-DSA · q = 8380417</button></span>
+      <button class="btn" id="bits-new" data-t="again"></button>
+    </div>
+    <div class="bits-value"><span class="bits-label" data-t="bits.one"></span> <b id="bits-num">0</b> <span class="bits-of" id="bits-of"></span></div>
+    <div class="bitrow" id="bitrow" aria-hidden="true"></div>
+    <div class="bitbrace" id="bitbrace" aria-hidden="true"></div>
+    <p id="bits-mem"></p>
+    <div class="wire" id="wire" aria-hidden="true"></div>
+    <p id="bits-wire"></p>
+  </div>
   <div class="card">
     <h3 data-t="sh.title"></h3>
     <p data-t="sh.help"></p>
@@ -176,10 +302,31 @@
       <input id="noise" type="range" min="0" max="4" value="0" step="1">
       <output id="noise-out">0</output>
       <button class="btn" id="lwe-new" data-t="again"></button>
+      <button class="btn" id="lwe-replay" data-t="lwe.replay"></button>
     </div>
-    <div class="formula" id="lwe-eq"></div>
-    <div class="formula" id="lwe-attack"></div>
+    <div class="lwe-grid">
+      <div class="lwe-left">
+        <div class="lwe-secret" id="lwe-secret"></div>
+        <div class="formula eqs" id="lwe-eq"></div>
+        <ol class="lwe-steps" id="lwe-attack">
+          <li data-step="1"><span class="lwe-step-t" id="lwe-s1t"></span><span class="lwe-step-v" id="lwe-s1v"></span></li>
+          <li data-step="2"><span class="lwe-step-t" id="lwe-s2t"></span><span class="lwe-step-v" id="lwe-s2v"></span></li>
+        </ol>
+      </div>
+      <figure class="lwe-plane">
+        <canvas id="lwe-plane" role="img" data-aria="lwe.plane"></canvas>
+        <figcaption>
+          <span><i class="k r1"></i><span data-t="lwe.row1"></span></span>
+          <span><i class="k r2"></i><span data-t="lwe.row2"></span></span>
+          <span><i class="k r3"></i><span data-t="lwe.row3"></span></span>
+          <span><i class="k st"></i><span data-t="lwe.true"></span></span>
+          <span><i class="k gs"></i><span data-t="lwe.guess"></span></span>
+        </figcaption>
+      </figure>
+    </div>
+    <p class="lwe-plane-note" data-t="lwe.plane"></p>
     <p class="verdict" id="lwe-verdict" aria-live="polite"></p>
+    <div class="lwe-search" id="lwe-search"></div>
   </div>
   <p data-t="p2c"></p>
 
@@ -281,9 +428,74 @@ const T = {
     "由有雜訊嘅方程搵 s，等於喺高維晶格搵最近嘅點。入面冇週期畀 Shor 演算法搵。已知最好嘅量子攻擊只係將搜尋加快少少，參數亦都預咗呢樣。呢個唔係被證明咗難，只係頂住咗幾十年嘅嘗試。"],
   "hs": ["The real thing: shapes and number types", "실제 구현: 형태(shape)와 숫자 자료형", "真嘢：形狀（shape）同數字類型"],
   "ps1": [
-    "In the standards each entry of A, s, e and b is not a number but a polynomial with 256 coefficients, so every tensor has a last dimension of 256. Every coefficient is a whole number mod q. There are no floats anywhere.",
-    "표준에서 A, s, e, b의 각 원소는 숫자가 아니라 계수 256개짜리 다항식입니다. 그래서 모든 텐서의 마지막 차원이 256입니다. 계수는 전부 mod q의 정수이고 float는 어디에도 없습니다.",
-    "喺標準入面，A、s、e、b 每個元素唔係一個數，而係有 256 個係數嘅多項式，所以每個張量最後一維都係 256。所有係數都係 mod q 嘅整數，完全冇用 float。"],
+    "In the standards each entry of A, s, e and b is not a number but a polynomial with 256 coefficients, so every tensor has a last dimension of 256. Every coefficient is a whole number mod q. There are no floats anywhere. **ML-KEM keeps each coefficient in a 2-byte integer (`u16`), ML-DSA in a 4-byte integer (`u32`).**",
+    "표준에서 A, s, e, b의 각 원소는 숫자가 아니라 계수 256개짜리 다항식입니다. 그래서 모든 텐서의 마지막 차원이 256입니다. 계수는 전부 mod q의 정수이고 float는 어디에도 없습니다. **ML-KEM은 계수 하나를 2바이트 정수(`u16`)에, ML-DSA는 4바이트 정수(`u32`)에 담습니다.**",
+    "喺標準入面，A、s、e、b 每個元素唔係一個數，而係有 256 個係數嘅多項式，所以每個張量最後一維都係 256。所有係數都係 mod q 嘅整數，完全冇用 float。**ML-KEM 每個係數用 2 位元組整數（`u16`）裝，ML-DSA 用 4 位元組整數（`u32`）。**"],
+  "plain.title": ["The idea in one minute", "1분 만에 이해하기", "一分鐘明白個概念"],
+  "plain.1h": ["1. Hide a secret in a sum", "1. 비밀을 계산 속에 숨긴다", "1. 將秘密收埋喺計算入面"],
+  "plain.1": [
+    "Pick secret numbers s. Multiply them by public numbers A and publish the result b = A·s. With no noise, anyone can undo this with school algebra and read s.",
+    "비밀 숫자 s를 정하고, 공개된 숫자 A와 곱한 결과 b = A·s를 공개합니다. 잡음이 없으면 누구나 학교에서 배운 연립방정식으로 거꾸로 풀어 s를 알아냅니다.",
+    "揀啲秘密數字 s，乘公開嘅數字 A，再公開結果 b = A·s。冇雜訊嘅話，任何人用中學代數就倒推得返 s。"],
+  "plain.2h": ["2. Add a little noise", "2. 아주 작은 잡음을 섞는다", "2. 加少少雜訊"],
+  "plain.2": [
+    "Add a tiny random error e to each result: b = A·s + e. Now the algebra still runs, but it gives a wrong answer. The attacker would have to guess every error.",
+    "결과마다 아주 작은 무작위 오차 e를 더해 b = A·s + e로 공개합니다. 이제 계산은 되지만 답이 틀리게 나옵니다. 공격자는 오차를 하나하나 맞혀야 합니다.",
+    "每個結果加一個細細嘅隨機誤差 e：b = A·s + e。代數照計到，但係計錯答案。攻擊者要逐個誤差去估。"],
+  "plain.3h": ["3. Do it in hundreds of dimensions", "3. 그걸 수백 차원에서 한다", "3. 喺幾百維做"],
+  "plain.3": [
+    "With 2 unknowns you can try every error. Real keys use hundreds (768 numbers in ML-KEM-768), so the guesses number about 10^536. No known computer, quantum or not, gets through that.",
+    "미지수가 2개면 오차를 전부 시도해 볼 수 있습니다. 실제 키는 수백 개(ML-KEM-768은 768개)를 써서 경우의 수가 약 10^536가지입니다. 양자컴퓨터를 포함해 알려진 어떤 컴퓨터도 이걸 뚫지 못합니다.",
+    "得 2 個未知數就可以逐個誤差試。真鑰匙用幾百個（ML-KEM-768 用 768 個），可能性大約有 10^536 個。已知嘅電腦，包括量子電腦，都過唔到。"],
+  "plain.sum": [
+    "**In short:** the receiver knows s, so the noise is harmless to them; everyone else sees only noisy sums. Quantum computers break RSA and elliptic curves because those hide a repeating pattern; noisy sums have no such pattern. Try it below.",
+    "**한 줄 요약:** 받는 쪽은 s를 알고 있어서 잡음이 문제가 되지 않지만, 나머지 모두에게는 잡음 섞인 합만 보입니다. 양자컴퓨터가 RSA와 타원곡선을 깨는 것은 그 안에 반복되는 패턴이 있어서인데, 잡음 섞인 합에는 그런 패턴이 없습니다. 아래에서 직접 해 보세요.",
+    "**一句講晒：** 收件人知道 s，雜訊對佢無害；其他人就只見到有雜訊嘅總和。量子電腦破到 RSA 同橢圓曲線，係因為入面有重複規律；有雜訊嘅總和冇呢種規律。喺下面自己試下。"],
+  "bits.title": ["How many bytes is one number?", "숫자 하나는 몇 바이트인가", "一個數有幾多位元組"],
+  "bits.help": [
+    "Pick a scheme. The boxes are the bits of one real coefficient as the crate keeps it in memory; below, how coefficients are packed when they are sent.",
+    "방식을 고르세요. 칸 하나하나가 크레이트가 메모리에 담는 실제 계수 하나의 비트입니다. 아래는 전송할 때 계수를 어떻게 빈틈없이 채우는지 보여 줍니다.",
+    "揀一個方案。每一格係 crate 喺記憶體入面放一個真係數嘅位元；下面係傳送時點樣將係數緊密咁砌埋一齊。"],
+  "bits.one": ["one coefficient:", "계수 하나:", "一個係數："],
+  "bits.of": ["(0 … {0})", "(0 … {0})", "（0 … {0}）"],
+  "bits.byte": ["byte {0}", "바이트 {0}", "位元組 {0}"],
+  "bits.used": ["{0} bits hold the value", "값에 {0}비트", "{0} 位元裝數值"],
+  "bits.spare": ["{0} bits always 0", "{0}비트는 항상 0", "{0} 位元永遠係 0"],
+  "bits.mem": [
+    "In memory: **`{0}` = {1} bytes**. q = {2} is below 2^{3}, so {3} bits are enough for the value and the top {4} bits stay zero.",
+    "메모리에서: **`{0}` = {1}바이트**. q = {2}가 2^{3}보다 작으므로 값에는 {3}비트면 충분하고 위쪽 {4}비트는 항상 0입니다.",
+    "記憶體入面：**`{0}` = {1} 位元組**。q = {2} 細過 2^{3}，所以數值用 {3} 位元就夠，上面 {4} 位元一直係 0。"],
+  "bits.wire.kem": [
+    "When sent: 12 bits per coefficient with no gaps, so **2 coefficients fill 3 bytes** and a polynomial of 256 coefficients takes 384 bytes.",
+    "전송할 때: 계수마다 12비트를 빈틈없이 이어 붙여 **계수 2개가 3바이트**를 채웁니다. 계수 256개짜리 다항식 하나는 384바이트입니다.",
+    "傳送時：每個係數 12 位元，冇空隙咁駁埋，所以 **2 個係數填滿 3 個位元組**，一個 256 係數嘅多項式就係 384 位元組。"],
+  "bits.wire.dsa": [
+    "When sent, the public key keeps only the top 10 bits of each coefficient of t, so **4 coefficients fill 5 bytes** (320 bytes per polynomial). A signature's z takes 20 bits per coefficient in ML-DSA-65 and -87.",
+    "전송할 때 공개 키는 t의 각 계수에서 위쪽 10비트만 담아 **계수 4개가 5바이트**를 채웁니다(다항식 하나에 320바이트). 서명의 z는 ML-DSA-65와 -87에서 계수마다 20비트입니다.",
+    "傳送時公鑰只保留 t 每個係數上面 10 位元，所以 **4 個係數填滿 5 個位元組**（每個多項式 320 位元組）。簽名嘅 z 喺 ML-DSA-65 同 -87 每個係數用 20 位元。"],
+  "bytes": ["{0} bytes", "{0}바이트", "{0} 位元組"],
+  "lwe.replay": ["Replay", "다시 보기", "再睇一次"],
+  "lwe.step1": ["Solve rows 1 and 2 together, as if there were no error", "1, 2번 식을 오차가 없다고 보고 연립해서 푼다", "當冇誤差，將第 1、2 條聯立嚟解"],
+  "lwe.step2": ["Check the answer against row 3", "3번 식에 넣어 답을 확인한다", "將答案代入第 3 條覆核"],
+  "lwe.row1": ["row 1", "1번 식", "第 1 條"],
+  "lwe.row2": ["row 2", "2번 식", "第 2 條"],
+  "lwe.row3": ["row 3", "3번 식", "第 3 條"],
+  "lwe.true": ["real secret", "실제 비밀", "真秘密"],
+  "lwe.guess": ["attacker's answer", "공격자의 답", "攻擊者嘅答案"],
+  "lwe.miss": ["the noise moved the answer here", "잡음 때문에 답이 여기로 빗나감", "雜訊令答案偏咗嚟呢度"],
+  "lwe.hit": ["exact hit: the secret is out", "정확히 맞힘: 비밀이 드러남", "一擊即中：秘密洩漏"],
+  "lwe.vs": ["real", "실제", "真"],
+  "lwe.plane": [
+    "Each square is one possible secret (s₁, s₂), 97 × 97 of them. Each equation leaves only 97 squares that fit it; the attacker's answer is where rows 1 and 2 meet. Without noise all three rows pass through the real secret. Noise moves each row, so they meet somewhere else, and row 3 misses.",
+    "칸 하나가 가능한 비밀 (s₁, s₂) 하나이고 모두 97 × 97개입니다. 식 하나를 만족하는 칸은 97개뿐이고, 공격자의 답은 1번과 2번 식이 만나는 칸입니다. 잡음이 없으면 세 식 모두 실제 비밀을 지나갑니다. 잡음은 식마다 위치를 옮기므로 엉뚱한 곳에서 만나고, 3번 식은 비켜 갑니다.",
+    "每一格係一個可能嘅秘密 (s₁, s₂)，總共 97 × 97 格。每條方程只剩 97 格符合；攻擊者嘅答案就係第 1、2 條相交嗰格。冇雜訊嘅話三條都穿過真秘密。雜訊會將每條移位，所以佢哋喺第二度相交，第 3 條亦都對唔上。"],
+  "lwe.search": [
+    "To still win, the attacker must also guess the errors.",
+    "그래도 이기려면 공격자는 오차까지 맞혀야 합니다.",
+    "攻擊者想贏，就要連誤差都估中。"],
+  "lwe.search.toy": ["Here: 3 errors, each −{0} … {0}", "여기: 오차 3개, 각각 −{0} … {0}", "呢度：3 個誤差，每個 −{0} … {0}"],
+  "lwe.search.real": ["ML-KEM-768: 768 errors, each −2 … 2", "ML-KEM-768: 오차 768개, 각각 −2 … 2", "ML-KEM-768：768 個誤差，每個 −2 … 2"],
+  "lwe.search.guesses": ["{0} guesses", "{0}가지", "{0} 個可能"],
   "sh.title": ["Try it: real parameters, real numbers", "해 보기: 실제 파라미터, 실제 숫자", "試下：真參數、真數字"],
   "sh.help": [
     "Pick a parameter set. The page draws A, s and e at their real sizes and computes b = A·s + e with polynomial multiplication, here in your browser. Each row shows the first six coefficients.",
@@ -437,29 +649,335 @@ function newLwe() {
     return;
   }
 }
-function drawLwe() {
+// ---- motion helpers (plain JS: this page has no dependencies)
+const still = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+const sleep = (ms) => new Promise((r) => setTimeout(r, still() ? 0 : ms));
+const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const easeOut = (x) => 1 - Math.pow(1 - x, 3);
+const springOut = (x) => 1 - Math.exp(-6 * x) * Math.cos(9 * x); // a little overshoot, then rest
+/** Animate f(0..1) over ms; resolves at the end. */
+function anim(ms, f, ease = easeOut) {
+  if (still() || ms <= 0) { f(1); return Promise.resolve(); }
+  return new Promise((resolve) => {
+    const t0 = performance.now();
+    const frame = (now) => {
+      const x = Math.min(1, (now - t0) / ms);
+      f(ease(x));
+      if (x < 1) requestAnimationFrame(frame); else resolve();
+    };
+    requestAnimationFrame(frame);
+  });
+}
+const pop = (el, cls = "bump") => { if (!el || still()) return; el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); };
+/** Digits roll through random values, then settle on the real one. */
+function roll(el, text, ms = 520) {
+  if (still()) { el.textContent = text; return Promise.resolve(); }
+  return anim(ms, (x) => {
+    el.textContent = x >= 1 ? text : text.replace(/\d/g, (d, i) => (x > (i + 1) / (text.length + 1) ? d : String(rnd(10))));
+  }, (x) => x);
+}
+
+// ---- LWE toy, animated: the equations, the attacker's two steps, and the
+// plane of all 97 × 97 candidate secrets with each row's 97 solutions.
+let lweRun = 0, lweState = null;
+function lweNumbers() {
   const size = Number(document.getElementById("noise").value);
-  document.getElementById("noise-out").textContent = size;
   const { A, s, unit } = lwe;
   // the same error directions, scaled by the slider, so moving it is readable
   const e = unit.map((u, i) => (size === 0 ? 0 : u * Math.max(1, Math.round(size * (i + 1) / 2))));
   const b = A.map((row, i) => mod(row[0] * s[0] + row[1] * s[1] + e[i], Q1));
-  const sign = (x) => (x >= 0 ? `+ ${x}` : `− ${-x}`);
-  const rows = A.map((row, i) =>
-    `${String(row[0]).padStart(2)}·<b>s₁</b> + ${String(row[1]).padStart(2)}·<b>s₂</b> <i>${sign(e[i])}</i>  =  <u>${String(b[i]).padStart(2)}</u>`);
-  document.getElementById("lwe-eq").innerHTML =
-    `${esc(t("lwe.secret"))}: <b>s = (${s[0]}, ${s[1]})</b>     ${esc(t("lwe.public"))}: A, <u>b</u>\n` + rows.join("\n");
   // attacker: Cramer's rule on rows 1 and 2, ignoring the error
   const det = mod(A[0][0] * A[1][1] - A[0][1] * A[1][0], Q1), di = inv(det);
   const g = [mod((b[0] * A[1][1] - A[0][1] * b[1]) * di, Q1), mod((A[0][0] * b[1] - b[0] * A[1][0]) * di, Q1)];
   const predicted = mod(A[2][0] * g[0] + A[2][1] * g[1], Q1);
-  const right = g[0] === s[0] && g[1] === s[1];
-  document.getElementById("lwe-attack").innerHTML =
-    `${esc(t("lwe.solved"))}:  s' = (${g[0]}, ${g[1]})\n${esc(t("lwe.check"))}:  ${A[2][0]}·${g[0]} + ${A[2][1]}·${g[1]} = ${predicted}   ${predicted === b[2] ? "=" : "≠"}   <u>${b[2]}</u>`;
-  const v = document.getElementById("lwe-verdict");
-  v.className = "verdict " + (size === 0 ? "bad" : right ? "warn" : "good");
-  v.textContent = size === 0 ? t("lwe.ok") : right ? t("lwe.lucky") : t("lwe.fail");
+  return { size, A, s, e, b, g, predicted, right: g[0] === s[0] && g[1] === s[1] };
 }
+const signed = (x) => (x >= 0 ? `+ ${x}` : `− ${-x}`);
+function eqRows(n) {
+  return n.A.map((row, i) =>
+    `<div class="eq" data-row="${i}" data-n="${i + 1}">${String(row[0]).padStart(2)}·<b>s₁</b> + ${String(row[1]).padStart(2)}·<b>s₂</b> <i class="e">${signed(n.e[i])}</i>  =  <u class="b">${String(n.b[i]).padStart(2)}</u></div>`).join("");
+}
+
+/** The plane: which rows are drawn (0..1 each), and the two markers. */
+function planeDraw(view) {
+  const canvas = document.getElementById("lwe-plane");
+  if (!canvas || !lweState) return;
+  const n = lweState;
+  const px = canvas.clientWidth || 300, dpr = Math.min(2, window.devicePixelRatio || 1);
+  if (canvas.width !== Math.round(px * dpr)) { canvas.width = Math.round(px * dpr); canvas.height = Math.round(px * dpr); }
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, px, px);
+  const pad = 14, cell = (px - pad * 2) / Q1;
+  const at = (x, y) => [pad + x * cell, pad + (Q1 - 1 - y) * cell]; // s₂ grows upwards
+  // faint grid of every candidate
+  ctx.fillStyle = css("--line");
+  for (let x = 0; x < Q1; x += 2) for (let y = 0; y < Q1; y += 2) { const [cx, cy] = at(x, y); ctx.fillRect(cx + cell * .35, cy + cell * .35, Math.max(1, cell * .3), Math.max(1, cell * .3)); }
+  const colors = [css("--blue"), `color-mix(in srgb, ${css("--blue")} 45%, ${css("--mint")})`, css("--amber")];
+  // each row's solutions: for every s₁, the one s₂ that fits (when A[i][1] ≠ 0)
+  for (let i = 0; i < 3; i++) {
+    const shown = view.rows[i] || 0;
+    if (shown <= 0) continue;
+    const [a1, a2] = n.A[i];
+    ctx.fillStyle = colors[i];
+    const tmp = document.createElement("span"); // resolve color-mix once
+    ctx.fillStyle = colors[i].startsWith("color-mix") ? (tmp.style.color = colors[i], css("--blue")) : colors[i];
+    if (colors[i].startsWith("color-mix")) ctx.fillStyle = mixHex(css("--blue"), css("--mint"), .55);
+    const limit = Math.floor(shown * Q1);
+    for (let x = 0; x < Q1; x++) {
+      if (x > limit) break;
+      let ys = [];
+      if (a2 !== 0) ys = [mod((n.b[i] - a1 * x) * inv(a2), Q1)];
+      else if (mod(a1 * x - n.b[i], Q1) === 0) ys = Array.from({ length: Q1 }, (_, k) => k);
+      for (const y of ys) {
+        const [cx, cy] = at(x, y);
+        const grow = Math.min(1, (shown * Q1 - x) / 6); // each dot swells in
+        const r = Math.max(1.1, cell * (view.focus === i ? .5 : .38)) * grow;
+        ctx.globalAlpha = view.focus === i ? .95 : .5;
+        ctx.beginPath(); ctx.arc(cx + cell / 2, cy + cell / 2, r, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+  // the miss: an arrow from the real secret to where the algebra landed
+  if (view.arrow > 0 && !n.right) {
+    const [ax, ay] = at(n.s[0], n.s[1]), [bx, by] = at(n.g[0], n.g[1]);
+    const x0 = ax + cell / 2, y0 = ay + cell / 2, x1 = bx + cell / 2, y1 = by + cell / 2;
+    const xe = x0 + (x1 - x0) * view.arrow, ye = y0 + (y1 - y0) * view.arrow;
+    ctx.strokeStyle = css("--red"); ctx.lineWidth = 2; ctx.setLineDash([5, 4]);
+    ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(xe, ye); ctx.stroke(); ctx.setLineDash([]);
+    if (view.arrow >= 1) {
+      const label = t("lwe.miss");
+      ctx.font = `600 12px ${css("--sans") || "sans-serif"}`;
+      const w = ctx.measureText(label).width + 14, mx = Math.min(px - w - 6, Math.max(6, (x0 + x1) / 2 - w / 2)), my = Math.max(6, (y0 + y1) / 2 - 26);
+      ctx.fillStyle = css("--panel"); ctx.strokeStyle = css("--red"); ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.roundRect ? ctx.roundRect(mx, my, w, 22, 6) : ctx.rect(mx, my, w, 22); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = css("--red"); ctx.fillText(label, mx + 7, my + 15);
+    }
+  }
+  if (view.arrow >= 1 && n.right) {
+    const [ax, ay] = at(n.s[0], n.s[1]);
+    const label = t("lwe.hit");
+    ctx.font = `600 12px ${css("--sans") || "sans-serif"}`;
+    const w = ctx.measureText(label).width + 14, mx = Math.min(px - w - 6, Math.max(6, ax - w / 2)), my = Math.max(6, ay - 34);
+    ctx.fillStyle = css("--panel"); ctx.strokeStyle = css("--mint"); ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.roundRect ? ctx.roundRect(mx, my, w, 22, 6) : ctx.rect(mx, my, w, 22); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = css("--mint"); ctx.fillText(label, mx + 7, my + 15);
+  }
+  // the real secret: a ring
+  const ring = (x, y, r, color, w) => { const [cx, cy] = at(x, y); ctx.strokeStyle = color; ctx.lineWidth = w; ctx.beginPath(); ctx.arc(cx + cell / 2, cy + cell / 2, r, 0, Math.PI * 2); ctx.stroke(); };
+  if (view.secret > 0) ring(n.s[0], n.s[1], (5 + 4 * (1 - view.secret)) + cell * .6, css("--mint"), 2.2);
+  // the attacker's answer: a diamond with a pulse
+  if (view.guess > 0) {
+    const [cx, cy] = at(n.g[0], n.g[1]);
+    const c = n.right ? css("--mint") : css("--red");
+    const r = (4 + cell * .5) * view.guess;
+    ctx.fillStyle = c;
+    ctx.beginPath(); ctx.moveTo(cx + cell / 2, cy + cell / 2 - r); ctx.lineTo(cx + cell / 2 + r, cy + cell / 2); ctx.lineTo(cx + cell / 2, cy + cell / 2 + r); ctx.lineTo(cx + cell / 2 - r, cy + cell / 2); ctx.closePath(); ctx.fill();
+    if (view.pulse > 0 && view.pulse < 1) { ctx.globalAlpha = 1 - view.pulse; ring(n.g[0], n.g[1], r + 22 * view.pulse, c, 2); ctx.globalAlpha = 1; }
+  }
+  // axes
+  ctx.fillStyle = css("--muted"); ctx.font = `11px ${css("--mono") || "monospace"}`;
+  ctx.fillText("s₁ →", px - 40, px - 2);
+  ctx.save(); ctx.translate(10, 46); ctx.rotate(-Math.PI / 2); ctx.fillText("s₂ →", 0, 0); ctx.restore();
+}
+/** #RRGGBB mix (canvas cannot read color-mix). */
+function mixHex(a, b, w) {
+  const p = (h) => { h = h.replace("#", ""); if (h.length === 3) h = h.split("").map((c) => c + c).join(""); return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16)); };
+  try { const x = p(a), y = p(b); return `rgb(${x.map((v, i) => Math.round(v * w + y[i] * (1 - w))).join(",")})`; } catch (_) { return a; }
+}
+
+/** One full pass: the equations update, then the attacker's steps play out. */
+async function drawLwe(play = true) {
+  const run = ++lweRun;
+  const n = lweNumbers();
+  const prev = lweState;
+  lweState = n;
+  document.getElementById("noise-out").textContent = n.size;
+  document.getElementById("lwe-secret").innerHTML = `${esc(t("lwe.secret"))}: <b>s = (${n.s[0]}, ${n.s[1]})</b>     ${esc(t("lwe.public"))}: A, <u>b</u>`;
+  const eqBox = document.getElementById("lwe-eq");
+  eqBox.innerHTML = eqRows(n);
+  // what the noise changed pops
+  if (prev && prev.A === n.A) n.e.forEach((v, i) => { if (v !== prev.e[i]) { pop(eqBox.querySelector(`[data-row="${i}"] .e`)); pop(eqBox.querySelector(`[data-row="${i}"] .b`)); } });
+  const rowsEl = Array.from(eqBox.children);
+  const s1 = document.getElementById("lwe-s1v"), s2 = document.getElementById("lwe-s2v");
+  document.getElementById("lwe-s1t").textContent = t("lwe.step1");
+  document.getElementById("lwe-s2t").textContent = t("lwe.step2");
+  const steps = Array.from(document.querySelectorAll("#lwe-attack li"));
+  const verdict = document.getElementById("lwe-verdict");
+  const search = document.getElementById("lwe-search");
+  const view = { rows: [0, 0, 0], secret: 0, guess: 0, pulse: 0, arrow: 0, focus: -1 };
+  const draw = () => { if (run === lweRun) planeDraw(view); };
+  const alive = () => run === lweRun;
+  const g1 = String(n.g[0]), g2 = String(n.g[1]);
+  const tag = (ok) => `<span class="tag ${ok ? "ok" : "no"}">${ok ? "✓" : "✗"}</span>`;
+  const step1Text = () => `s' = (${g1}, ${g2})`;
+  const step1Done = () => `s' = (${g1}${tag(n.g[0] === n.s[0])}, ${g2}${tag(n.g[1] === n.s[1])})   ${esc(t("lwe.vs"))} s = (${n.s[0]}, ${n.s[1]})`;
+  const fits = n.predicted === n.b[2];
+  const step2Done = () => `${n.A[2][0]}·${g1} + ${n.A[2][1]}·${g2} = ${n.predicted}  ${fits ? "=" : "≠"}  ${n.b[2]}  ${tag(fits)}`;
+  const finish = () => {
+    view.rows = [1, 1, 1]; view.secret = 1; view.guess = 1; view.pulse = 1; view.arrow = 1; view.focus = -1; planeDraw(view);
+    rowsEl.forEach((r) => r.classList.remove("focus", "check", "dim"));
+    steps.forEach((li) => li.classList.add("on"));
+    steps[0].classList.toggle("ok", n.right); steps[0].classList.toggle("no", !n.right);
+    steps[1].classList.toggle("ok", fits); steps[1].classList.toggle("no", !fits);
+    s1.innerHTML = step1Done(); s2.innerHTML = step2Done();
+    verdict.className = "verdict " + (n.size === 0 ? "bad" : n.right ? "warn" : "good");
+    verdict.textContent = n.size === 0 ? t("lwe.ok") : n.right ? t("lwe.lucky") : t("lwe.fail");
+    drawSearch(n.size, false);
+  };
+  if (!play || still()) { finish(); return; }
+
+  // reset
+  steps.forEach((li) => li.classList.remove("on", "ok", "no"));
+  s1.textContent = ""; s2.textContent = "";
+  verdict.textContent = ""; verdict.className = "verdict";
+  search.classList.remove("on");
+  draw();
+  await sleep(220); if (!alive()) return;
+  view.secret = 0; await anim(420, (x) => { view.secret = x; draw(); }, springOut); if (!alive()) return;
+
+  // step 1: rows 1 and 2 light up, their solutions sweep across the plane
+  steps[0].classList.add("on");
+  rowsEl[0].classList.add("focus"); rowsEl[1].classList.add("focus"); rowsEl[2].classList.add("dim");
+  view.focus = 0; await anim(650, (x) => { view.rows[0] = x; draw(); }); if (!alive()) return;
+  view.focus = 1; await anim(650, (x) => { view.rows[1] = x; draw(); }); if (!alive()) return;
+  view.focus = -1;
+  await roll(s1, step1Text()); if (!alive()) return;
+  anim(700, (x) => { view.pulse = x; draw(); }, (x) => x);
+  await anim(420, (x) => { view.guess = x; draw(); }, springOut); if (!alive()) return;
+  s1.innerHTML = step1Done();
+  steps[0].classList.add(n.right ? "ok" : "no");
+  await anim(600, (x) => { view.arrow = x; draw(); }); if (!alive()) return;
+  if (!n.right) pop(steps[0], "shake");
+  await sleep(450); if (!alive()) return;
+
+  // step 2: row 3 checks the answer
+  rowsEl[0].classList.remove("focus"); rowsEl[1].classList.remove("focus"); rowsEl[2].classList.remove("dim");
+  rowsEl[0].classList.add("dim"); rowsEl[1].classList.add("dim"); rowsEl[2].classList.add("check");
+  steps[1].classList.add("on");
+  view.focus = 2; await anim(650, (x) => { view.rows[2] = x; draw(); }); if (!alive()) return;
+  view.focus = -1;
+  await roll(s2, `${n.A[2][0]}·${g1} + ${n.A[2][1]}·${g2} = ${n.predicted}`); if (!alive()) return;
+  await sleep(160); if (!alive()) return;
+  s2.innerHTML = step2Done();
+  steps[1].classList.add(fits ? "ok" : "no");
+  if (!fits) { pop(steps[1], "shake"); pop(rowsEl[2], "shake"); }
+  anim(700, (x) => { view.pulse = x; draw(); }, (x) => x);
+  await sleep(380); if (!alive()) return;
+
+  rowsEl.forEach((r) => r.classList.remove("focus", "check", "dim"));
+  verdict.className = "verdict " + (n.size === 0 ? "bad" : n.right ? "warn" : "good");
+  verdict.textContent = n.size === 0 ? t("lwe.ok") : n.right ? t("lwe.lucky") : t("lwe.fail");
+  pop(verdict, "fadein");
+  await sleep(250); if (!alive()) return;
+  drawSearch(n.size, true);
+}
+
+/** How many error guesses the attacker would need: here, and for real. */
+function drawSearch(size, play) {
+  const box = document.getElementById("lwe-search");
+  if (size === 0) { box.classList.remove("on"); box.innerHTML = ""; return; }
+  const toy = Math.pow(2 * size + 1, 3);
+  box.innerHTML =
+    `<div>${esc(t("lwe.search"))}</div>` +
+    `<div class="row"><span>${esc(t("lwe.search.toy", String(size)))}</span><span class="big" id="srch-toy">${t("lwe.search.guesses", "0")}</span></div>` +
+    `<div class="row"><span>${esc(t("lwe.search.real"))}</span><span class="big huge" id="srch-real">5<sup>768</sup> ≈ 10<sup id="srch-exp">0</sup></span></div>`;
+  box.classList.add("on");
+  const toyEl = document.getElementById("srch-toy"), expEl = document.getElementById("srch-exp");
+  const exp = Math.floor(768 * Math.log10(5)); // 536
+  if (!play) { toyEl.textContent = t("lwe.search.guesses", toy.toLocaleString("en")); expEl.textContent = String(exp); return; }
+  anim(900, (x) => { toyEl.textContent = t("lwe.search.guesses", Math.round(toy * x).toLocaleString("en")); });
+  anim(1600, (x) => { expEl.textContent = String(Math.round(exp * x)); });
+}
+
+// ---- how many bytes is one number
+const BITS = [
+  { type: "u16", bytes: 2, q: 3329, used: 12, wire: { w: 12, k: 2, key: "bits.wire.kem" } },
+  { type: "u32", bytes: 4, q: 8380417, used: 23, wire: { w: 10, k: 4, key: "bits.wire.dsa" } },
+];
+let bitsIndex = 0, bitsValue = 0, bitsRun = 0;
+async function drawBits(play = true) {
+  const run = ++bitsRun;
+  const p = BITS[bitsIndex];
+  for (const b of document.querySelectorAll("[data-bits]")) b.setAttribute("aria-pressed", Number(b.dataset.bits) === bitsIndex);
+  const total = p.bytes * 8;
+  const num = document.getElementById("bits-num");
+  document.getElementById("bits-of").textContent = t("bits.of", String(p.q - 1));
+  const from = Number(num.dataset.v || 0);
+  num.dataset.v = String(bitsValue);
+  anim(play ? 650 : 0, (x) => { num.textContent = Math.round(from + (bitsValue - from) * x).toLocaleString("en"); });
+  // the cells, most significant first, grouped by byte
+  const row = document.getElementById("bitrow");
+  row.innerHTML = "";
+  const cells = [];
+  for (let byte = p.bytes - 1; byte >= 0; byte--) {
+    const g = document.createElement("div"); g.className = "byte";
+    const box = document.createElement("div"); box.className = "byte-cells";
+    for (let k = 7; k >= 0; k--) {
+      const bitIndex = byte * 8 + k;
+      const c = document.createElement("span");
+      const on = (bitsValue >> bitIndex) & 1; // values stay below 2^23: no sign trouble
+      c.className = "bit " + (bitIndex >= p.used ? "spare" : on ? "one" : "zero");
+      c.textContent = String(on);
+      c.dataset.i = String(bitIndex);
+      box.append(c); cells.push(c);
+    }
+    const name = document.createElement("span"); name.className = "byte-name"; name.textContent = t("bits.byte", String(byte));
+    g.append(box, name); row.append(g);
+  }
+  // flip in from the lowest bit up
+  cells.sort((a, b) => Number(a.dataset.i) - Number(b.dataset.i));
+  cells.forEach((c, i) => { c.style.transitionDelay = play && !still() ? `${i * (p.bytes === 2 ? 34 : 18)}ms` : "0ms"; });
+  requestAnimationFrame(() => requestAnimationFrame(() => cells.forEach((c) => c.classList.add("in"))));
+  // braces under the used and the spare bits
+  const brace = document.getElementById("bitbrace");
+  brace.innerHTML = `<div class="brace spare"><span>${esc(t("bits.spare", String(total - p.used)))}</span></div><div class="brace used"><span>${esc(t("bits.used", String(p.used)))}</span></div>`;
+  const place = () => {
+    const pos = (c) => { let x = 0, y = 0, el = c; while (el && el !== row) { x += el.offsetLeft; y += el.offsetTop; el = el.offsetParent; } return [x, y]; };
+    const span = (lo, hi) => {
+      const [ax, ay] = pos(cells[hi]), [bx, by] = pos(cells[lo]);
+      if (Math.abs(ay - by) > 4) return null; // wrapped onto two lines: skip
+      return [ax, bx + cells[lo].offsetWidth - ax];
+    };
+    const used = span(0, p.used - 1), spare = span(p.used, total - 1);
+    const [bs, bu] = brace.children;
+    if (used) { bu.style.left = `${used[0]}px`; bu.style.width = `${used[1]}px`; bu.style.display = ""; } else bu.style.display = "none";
+    if (spare) { bs.style.left = `${spare[0]}px`; bs.style.width = `${spare[1]}px`; bs.style.display = ""; } else bs.style.display = "none";
+  };
+  place();
+  setTimeout(() => { if (run === bitsRun) { place(); for (const b of brace.children) b.classList.add("in"); } }, play && !still() ? total * 20 : 0);
+  document.getElementById("bits-mem").innerHTML = rich(t("bits.mem", p.type, String(p.bytes), String(p.q), String(p.used), String(total - p.used)));
+  // on the wire: k chunks of w bits slide together into whole bytes
+  const wire = document.getElementById("wire");
+  const { w, k, key } = p.wire;
+  const bitsTotal = w * k, nBytes = bitsTotal / 8;
+  wire.innerHTML = `<div class="wire-row"></div><div class="wire-bytes"></div>`;
+  const lane = wire.firstChild, bytesRow = wire.lastChild;
+  const width = wire.clientWidth - 24;
+  const unit = Math.min(14, width / (bitsTotal + (k - 1) * 4));
+  for (let i = 0; i < nBytes; i++) {
+    const b = document.createElement("span"); b.className = "wire-byte"; b.style.width = `${unit * 8}px`; b.textContent = t("bits.byte", String(i));
+    bytesRow.append(b);
+  }
+  const chunks = [];
+  for (let i = 0; i < k; i++) {
+    const c = document.createElement("span"); c.className = `chunk c${i}`;
+    c.style.width = `${unit * w}px`; c.style.left = `${i * unit * w}px`; c.textContent = `${w}b`;
+    // start spread apart and lifted; settle packed
+    c.style.transform = play && !still() ? `translate(${i * unit * 4 + 6}px, -4px)` : "none";
+    c.style.opacity = play && !still() ? "0" : "1";
+    lane.append(c); chunks.push(c);
+  }
+  if (play && !still()) {
+    await sleep(total * 20 + 250); if (run !== bitsRun) return;
+    chunks.forEach((c, i) => { c.style.transitionDelay = `${i * 90}ms`; c.style.opacity = "1"; });
+    await sleep(420); if (run !== bitsRun) return;
+    chunks.forEach((c) => { c.style.transform = "none"; });
+  }
+  document.getElementById("bits-wire").innerHTML = rich(t(key));
+}
+function newBits() { const p = BITS[bitsIndex]; bitsValue = rnd(p.q); }
 
 // ---- real shapes: A (rows, cols, 256), s (cols, 256), e and b (rows, 256)
 const SETS = [
@@ -520,7 +1038,7 @@ function drawShapes() {
   document.getElementById("shapes").innerHTML =
     `<tr><th>${esc(t("sh.sym"))}</th><th>${esc(t("sh.shape"))}</th><th>${esc(t("sh.range"))}</th><th>${esc(t("sh.type"))}</th><th>${esc(t("sh.first"))}</th></tr>` +
     rows.map(([sym, shape, range, first]) =>
-      `<tr><td><code>${esc(sym)}</code></td><td class="mono">${esc(shape)}</td><td>${esc(range)}</td><td><code>${p.type}</code></td><td class="mono">${esc(first)}</td></tr>`).join("");
+      `<tr><td><code>${esc(sym)}</code></td><td class="mono">${esc(shape)}</td><td>${esc(range)}</td><td><code>${p.type}</code> <span style="color:var(--muted)">${esc(t("bytes", p.type === "u16" ? "2" : "4"))}</span></td><td class="mono">${esc(first)}</td></tr>`).join("");
   document.getElementById("sh-count").textContent =
     t("sh.count", (p.rows * p.cols * DEG).toLocaleString("en"), (p.rows * p.cols * DEG * DEG).toLocaleString("en"));
   // Coefficient 0 of b[0]: sum over j of (A[0][j] * s[j])[0], plus e[0][0].
@@ -586,7 +1104,7 @@ function applyLang() {
   document.getElementById("split").innerHTML =
     `<tr><th>${esc(t("th.crate"))}</th><th>${esc(t("th.project"))}</th></tr>` +
     SPLIT.map(([a, b]) => `<tr><td>${esc(a[lang])}</td><td>${esc(b[lang])}</td></tr>`).join("");
-  drawLwe(); drawKem(); drawShapes();
+  drawLwe(false); drawKem(); drawShapes(); drawBits(false);
 }
 function detectLang() {
   const hash = location.hash.slice(1);
@@ -605,8 +1123,32 @@ for (const b of document.querySelectorAll("[data-lang]")) b.addEventListener("cl
   try { localStorage.setItem("pq-arch.lang", LANGS[lang]); } catch (_) { /* fine */ }
   applyLang();
 });
-document.getElementById("noise").addEventListener("input", drawLwe);
-document.getElementById("lwe-new").addEventListener("click", () => { newLwe(); drawLwe(); });
+let noiseTimer = 0;
+document.getElementById("noise").addEventListener("input", () => {
+  // update the numbers at once; replay the attack once the slider rests
+  clearTimeout(noiseTimer);
+  drawLwe(false);
+  noiseTimer = setTimeout(() => drawLwe(true), 260);
+});
+document.getElementById("lwe-new").addEventListener("click", () => { newLwe(); drawLwe(true); });
+document.getElementById("lwe-replay").addEventListener("click", () => drawLwe(true));
+for (const b of document.querySelectorAll("[data-bits]")) b.addEventListener("click", () => { bitsIndex = Number(b.dataset.bits); newBits(); drawBits(true); });
+document.getElementById("bits-new").addEventListener("click", () => { newBits(); drawBits(true); });
+// Play each demo the first time it scrolls into view; redraw the plane on resize.
+if ("IntersectionObserver" in window) {
+  const seen = new IntersectionObserver((entries) => {
+    for (const e of entries) {
+      if (!e.isIntersecting) continue;
+      seen.unobserve(e.target);
+      if (e.target.id === "plain") e.target.classList.add("in");
+      else if (e.target.id === "bits") drawBits(true); else drawLwe(true);
+    }
+  }, { threshold: 0.35 });
+  seen.observe(document.getElementById("bits"));
+  seen.observe(document.getElementById("plain"));
+  seen.observe(document.getElementById("lwe-plane").closest(".card"));
+}
+new ResizeObserver(() => { if (lweState) planeDraw({ rows: [1, 1, 1], secret: 1, guess: 1, pulse: 1, arrow: 1, focus: -1 }); }).observe(document.getElementById("lwe-plane"));
 document.getElementById("sh-new").addEventListener("click", () => { newShapes(); drawShapes(); });
 document.getElementById("knoise").addEventListener("input", drawKem);
 document.getElementById("kem-new").addEventListener("click", () => { newKem(); drawKem(); });
@@ -619,7 +1161,8 @@ if (new URLSearchParams(location.search).get("embed")) document.documentElement.
 if (window.name === "pq-teaser") document.documentElement.dataset.teaser = "1";
 const theme = new URLSearchParams(location.search).get("theme");
 if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
-newLwe(); newKem(); newShapes();
+newLwe(); newKem(); newShapes(); newBits();
+if (!("IntersectionObserver" in window)) document.getElementById("plain").classList.add("in");
 lang = detectLang();
 applyLang();
 </script>

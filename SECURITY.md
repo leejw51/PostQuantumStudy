@@ -160,11 +160,12 @@ secret-dependent branch was introduced.
   `make web-autotest` does on a throwaway data directory.
 - Browser to backend is plain HTTP. Only the backend-to-server hop can be
   post-quantum, when the `pq` transport is selected.
-- All scripts come from its own origin (the WASM loader, `viz.js`, vendored
-  three.js in two files, Motion); nothing is fetched from the network. Documents are
+- All scripts come from its own origin (the WASM loader, `fx.js`, vendored
+  three.js in two files, Motion); nothing is fetched from the network, fonts
+  included (the system's own). Documents are
   rendered from Markdown with all text escaped and links shown as text
   (`md.rs`, with an injection test).
-- Kept in `localStorage`: language, theme and menu layout (`pq-web.*`), and
+- Kept in `localStorage`: language and theme (`pq-web.*`), and
   the docs pages' language (`pq-arch.lang`). No secrets.
 - `POST /api/autotest` writes a file and exists for the headless browser test.
   It answers 404 unless `pq-web` was started with `--autotest-report`.

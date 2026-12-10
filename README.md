@@ -225,16 +225,32 @@ spec and docs, MCP inspector, self-test.
   languages, then English. `zh-HK`, `zh-MO` and `yue` map to Cantonese.
   Text the server produces (demo steps, tool output, the documents) stays
   English. The Korean and Cantonese text was not reviewed by a native speaker.
-- **Look and feel:** a light/dark switch and a switch that puts the menu at
-  the side or along the top, both in the top bar. Both choices are saved in
-  `localStorage` (`pq-web.theme`, `pq-web.layout`), like the language.
-- **Motion:** fades and long tweens use one exponential in/out curve. Things
-  that move under the hand (the menu highlight, pages arriving, buttons being
-  pressed) use damped springs from Motion, the way a phone interface moves.
-- **Logic is Rust/WASM.** The visual layer is JavaScript: `viz.js` with
-  vendored three.js 0.187 and Motion 15 (`web/frontend/vendor`, licenses
-  included, no network requests). With reduced-motion set, or without WebGL,
-  the page shows a still image and no movement.
+- **Layout:** on an iPad or a desktop, a toolbar (transport, wallet,
+  language, menu layout, light/dark) and the menu, either at the side or
+  along the top: the toolbar button switches it and the choice is kept
+  (`pq-web.layout`). On a phone, in either orientation, a top bar
+  and a tab bar (Quick Start, Wallets, Attack, Learn, More); "More" and the
+  settings button open sheets that slide up. Every touch target is at least
+  44 px, fields use 16 px text so Safari does not zoom, and the page fills the
+  notch and home-bar areas. The theme is saved in `localStorage`
+  (`pq-web.theme`), like the language.
+- **Built with** Leptos 0.8 (Rust → WebAssembly, `web/frontend/src`) and
+  Tailwind CSS 4 (`web/frontend/style/input.css`, compiled by trunk; the
+  version is pinned in `Trunk.toml`).
+- **Motion:** `web/frontend/fx.js`, with vendored three.js 0.187 and Motion 15
+  (`web/frontend/vendor`, licenses included, no network requests). Behind the
+  page, a three.js particle lattice that breathes, drifts toward the pointer
+  and sends a ripple out on every page change. On the attack page, client and
+  server are joined by two strands of flowing particles; each attempt is a
+  packet with a trail, and a refusal raises a hexagonal shield and shatters
+  the packet. Results throw sparks (green on success, red shards on a
+  refusal), signatures and envelopes resolve out of random hex, numbers count
+  up, and pages, sheets, the tab highlight and pressed buttons move on damped
+  springs. Anything that waits shows progress: a hairline bar at the top, a
+  capsule that says what is being computed (with a ring, a timer, and then
+  the result), a fill in the pressed button and a light scanning its card.
+  With reduced motion set (or `?still=1`), or without WebGL, the page shows
+  still images and nothing moves.
 - **Images** in `web/frontend/assets` were generated with xAI
   (`grok-imagine-image`); each has its prompt next to it. `make assets`
   regenerates them.
@@ -437,7 +453,7 @@ server has no use for), and OAuth; HTTP has an optional static bearer token.
 | Standard algorithms from maintained crates? | ML-KEM-768/1024 (`ml-kem` 0.3), ML-DSA-65/87 (`ml-dsa` 0.1), X25519, Ed25519, ChaCha20-Poly1305, SHA-3, HKDF: all RustCrypto or dalek crates. Nothing hand-written. The two lattice crates are young and have had no independent audit that we know of. | `mcp/Cargo.toml` |
 | Secret keys out of logs and tool output? | Yes. Only `wallet_export_mnemonic` with `confirm=true` returns a secret. `Debug` on a stored wallet prints `<redacted>`. The MCP library is held at log level info, because below that it logs whole messages. | `mcp/tests/secrets.rs` (trace logging requested, every tool output and the log searched), store unit tests, the ABEL-002 check in the web console |
 | Keys wiped from memory after use? | Yes, as far as the language allows: session keys, shared secrets, seeds, mnemonics and file buffers are `Zeroizing`; key types wipe themselves on drop. Not covered: copies the allocator, the JSON layer or the OS made, and an exported mnemonic once it is in a reply. | `handshake.rs`, `record.rs`, `identity.rs`, `wallet.rs`, `envelope.rs`, `store.rs` |
-| Tests and README? | 170 workspace tests, 9 frontend tests, a 47-point MCP self-test, an 82-check browser test of the web console. Known-answer vectors pin the wallet and envelope derivations. This file. | `make check`, `make web-autotest` |
+| Tests and README? | 170 workspace tests, 10 frontend tests, a 47-point MCP self-test, an 88-check browser test of the web console. Known-answer vectors pin the wallet and envelope derivations. This file. | `make check`, `make web-autotest` |
 
 ## 16. Limitations
 

@@ -11,7 +11,7 @@
     --line: #1F2A37; --line2: #2B3B4E; --text: #E6EDF3; --soft: #B6C2CF; --muted: #8B9AAB;
     --mint: #5EEAD4; --blue: #7AA2FF; --amber: #FBBF24; --red: #F87171;
     --ease: cubic-bezier(.87, 0, .13, 1);
-    /* the same system font stack as the web console (web/frontend/index.html) */
+    /* the same system font stack as the web console (web/frontend/style/input.css) */
     --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", "PingFang HK", "Noto Sans HK", "Microsoft JhengHei", sans-serif;
     --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Apple SD Gothic Neo", "Noto Sans KR", "PingFang HK", "Noto Sans HK", monospace;
     --quick: .16s cubic-bezier(.2, .7, .3, 1);
@@ -159,14 +159,16 @@
      intro (the console shows its own), and the same small padding in both
      embedded documents. The console sizes the frame to the content. */
   :root[data-embed] {
-    --bg: #0A0E14; --panel: #0D1219; --well: #080B10; --raised: #141C27;
-    --line: #18212D; --line2: #26334A; --text: #E9EEF4; --soft: #AEBAC8; --muted: #8291A4;
+    --bg: #1C1C1E; --panel: #242426; --well: #141416; --raised: #2C2C2E;
+    --line: #333336; --line2: #48484A; --text: #F5F5F7; --soft: #C7C7CC; --muted: #8E8E93;
+    --mint: #5EEAD4; --blue: #7AA2FF; --amber: #FF9F0A; --red: #FF453A;
   }
   :root[data-embed][data-theme="light"] {
-    --bg: #FBFCFD; --panel: #FFFFFF; --well: #F2F5F8; --raised: #E9EEF4;
-    --line: #DFE5EC; --line2: #C6D0DC; --text: #0E1620; --soft: #3B4858; --muted: #566578;
-    --mint: #0F766E; --blue: #2952CC; --amber: #8A5800; --red: #B42318;
+    --bg: #FFFFFF; --panel: #FFFFFF; --well: #F2F2F7; --raised: #E5E5EA;
+    --line: #E5E5EA; --line2: #D1D1D6; --text: #1C1C1E; --soft: #3C3C43; --muted: #6C6C70;
+    --mint: #0D9488; --blue: #3B6CF6; --amber: #C2410C; --red: #DC2626;
   }
+  :root[data-embed] { background: var(--bg); }
   :root[data-embed] body { font-size: 14px; line-height: 1.6; }
   :root[data-embed] header, :root[data-embed] .lead { display: none; }
   :root[data-embed] main { max-width: none; padding: 16px 18px 18px; }

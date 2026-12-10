@@ -397,3 +397,127 @@ the code before it was fixed.
 
 Now 170 workspace tests, 9 frontend tests and 82 browser checks (`make web-autotest`: AUTOTEST PASS 82/82).
 
+
+## Phone, tablet and desktop, in portrait and landscape (10 Dec 2026)
+
+Checked in Playwright WebKit with the iPhone 17, a 375x667 phone, iPad Pro 11,
+iPad Mini and iPad Mini landscape profiles (both orientations where listed),
+and in Chromium at 1440x900 and 1024x700, in English and Korean, on all
+twelve pages and both menu layouts: no sideways overflow, no field under 16 px
+on a touch screen, and no button, input or menu item under 44 px outside
+tables, documents and the header chips. Portrait was also checked in the
+iPhone 17 and iPad Air 11 simulators' own Safari. Landscape was checked only
+in Playwright: the simulators were not rotated (Xcode 27 has no Simulator app,
+Device Hub's menus list no rotate item and its windows did not answer
+scripting, and safaridriver did not find the simulators).
+
+- Below 861 px the menu bar stays at the top while the page scrolls (it used
+  to scroll away with the controls row); the controls row still scrolls away,
+  so a phone on its side keeps most of its height for the page.
+- The menu-layout switch is hidden below 861 px, where the menu is always
+  along the top and the switch did nothing.
+- On a touch screen, fields use 16 px text, so iOS Safari no longer zooms in
+  when one gets focus.
+- A jump to a section stops below the menu bar (scroll-padding-top).
+- For the iPhone: the page fills the notch and home-bar areas
+  (viewport-fit=cover, with the safe-area insets as padding), Safari's bars
+  take the theme's colour (theme-color, kept in step by the theme switch),
+  text is not enlarged when the phone turns sideways, taps show no grey flash
+  and do not wait for a double tap, a phone under 480 px shows the shield
+  without the name so the menu has room, and the page has a home-screen icon
+  and name.
+- The phone menu (below 861 px) is no longer a strip of twelve items to swipe
+  sideways: the bar shows the current page, and one tap opens every page in a
+  list grouped as in the side menu, with rows 48 px tall. A tap outside or
+  Escape closes it; choosing a page closes it and names the new page in the
+  bar. Checked by script in WebKit (iPhone portrait and landscape, iPad
+  portrait) and on desktop, where the button does not appear.
+
+
+## Redesign: Leptos, Tailwind, motion graphics (10 Dec 2026)
+
+The web console was rewritten (design approved on a Claude Design canvas
+first). Same backend API, same features, same three languages; the old
+direct-DOM frontend is gone.
+
+- **Leptos 0.8** (CSR) replaces hand-written `web-sys` DOM code. Every value
+  on screen is a signal (`state.rs`); every button goes through one
+  `actions::handle`, which the self-test drives too. `i18n.rs` and `md.rs`
+  are unchanged.
+- **Tailwind CSS 4**, compiled by trunk (`Trunk.toml` pins 4.1.14), with the
+  palette as theme tokens: true black and iOS greys, mint accent, light theme
+  to match. Glass surfaces (blur and saturate) for the sidebar, toolbar, tab
+  bar, cards and sheets.
+- **Phone:** top bar and a floating tab bar instead of the sideways menu;
+  "More" and settings open sheets on the iOS curve. Wide screens (768 px and
+  at least 540 px tall) get the sidebar and toolbar, so a phone on its side
+  keeps the tab bar. The menu-layout switch is gone (the layout follows the
+  screen); `pq-web.layout` is no longer read.
+- **Motion (`fx.js`)**: a full-window three.js particle field (shader-driven
+  drift and twinkle, a ripple on each page change, pointer parallax, about
+  30 fps when idle and paused in a hidden tab); the attack stage with two
+  strands of flowing particles, glowing nodes, packets with trails, a
+  hexagonal shield and a particle shatter on each refusal; 2D sparks from
+  result lines; text that resolves out of noise; count-ups; springs for the
+  tab and segmented-control highlights, presses, page entrances. Two WebGL
+  contexts at most (ambient, stage) plus one 2D canvas.
+- **Demo tiles show real results only:** "not run yet" until a run, then the
+  last verdict of that demo.
+- **Fixed on the way:** the "resolve" animation of a new signature started
+  before the view had written it and ended on the previous signature (found
+  by the self-test on the second transport).
+- Self-test: the 82 checks ported by name, plus 6 (sheets, the new wallet
+  selected in every picker, tiles before and after a run, the stage caption);
+  the "every labelled element has text" check now looks at the rendered
+  labels, and the dark background is now `rgb(0, 0, 0)`. The layout-toggle
+  check went with the toggle.
+- The explainers' embedded palette now matches (#1C1C1E cards, iOS greys).
+
+Checked: `make check` (170 workspace tests, 10 frontend tests, clippy with
+warnings as errors), `make web-autotest` (AUTOTEST PASS 88/88), a Playwright
+sweep of all twelve pages in English and Korean on iPhone SE, iPhone 15 Pro
+(both orientations), iPhone 15 Pro Max landscape, iPad Mini and iPad Pro 11
+(both orientations) and desktop at 1440 and 1024 px (no sideways overflow, no
+touch target under 44 px, no field under 16 px), and the iPhone 17 and iPad
+Air simulators' Safari in portrait. Headless WebKit does not draw backdrop
+blur, so glass was judged in Chromium and the simulators.
+
+### Motion, second pass (10 Dec 2026)
+
+- One damped-spring loop in `fx.js` (`Spring`, semi-implicit Euler at 240 Hz slices) drives:
+  - cards that lean toward the pointer in 3D, with a glare (`rotate`/`translate` properties, so Motion's press scale composes)
+  - magnetic primary buttons and a cursor light (mouse only)
+- The background field parts around the pointer like a lens, a tap sends a shockwave through it, and scrolling tilts it.
+- Attack stage: drag to turn it (momentum, then a spring home); tap a node to ping it.
+- iPhone:
+  - the large title collapses into a small centred title in the bar and stretches on pull-down
+  - sheets follow the finger from the grabber and close on a flick or a long drag
+  - the tab icon hops when its tab becomes current
+- Checked: browser self-test 88/88, `make check` (180 tests), and a script that drives each interaction in Chromium and iPhone WebKit.
+
+### Progress while waiting, menu switch, Quick Start (10 Dec 2026)
+
+- Every action the user waits for shows progress (`fx.js`, "waiting"):
+  - a hairline bar at the top while requests are open; it eases toward the end along 1 − e^(−t/τ), a damped spring smooths it, then it completes, glows and fades
+  - a capsule that says what is being computed (for example "Signing with ML-DSA-87"), with a progress ring, a running timer, and afterwards a tick or a cross and the server's timing
+  - the pressed button fills, and its card is scanned by a moving light
+- The verbs are in `i18n.rs` (`work.*`, three languages). `ui::perform` wraps every action, and `api::fetch_json`/`fetch_text` count open requests.
+- Wide screens: a toolbar button switches the menu between the side (vertical) and the top (horizontal). The choice is kept in `pq-web.layout`.
+- "Overview" is now "Quick Start" (빠른 시작, 快速開始).
+- Explainer frames: the embedded documents paint their own background, and the frame lays out again when its width changes. This fixes a white strip seen in Safari on the Learn page.
+
+### Explainer: the idea for anyone, bytes per number, the attack animated (10 Dec 2026)
+
+- `docs/post-quantum.html`, section 2:
+  - "The idea in one minute": three animated steps (hide a secret in a sum, add a little noise, do it in hundreds of dimensions) and a one-line summary; it is also shown in the Quick Start teaser
+  - "How many bytes is one number?": one real coefficient drawn bit by bit
+    - ML-KEM: `u16`, 2 bytes, 12 bits used
+    - ML-DSA: `u32`, 4 bytes, 23 bits used
+    - how coefficients pack when sent: 2 × 12 bits = 3 bytes; ML-DSA public key 4 × 10 bits = 5 bytes
+  - the shapes table now gives the byte size next to `u16`/`u32`
+- The attacker demo plays out step by step:
+  - rows 1 and 2 light up and their 97 solutions sweep across a 97 × 97 plane of candidate secrets
+  - the answer rolls in and lands where they meet; a dashed arrow shows how far the noise moved it from the real secret
+  - row 3 checks it (= or ≠)
+  - then a count of the error guesses the attacker would need: here, and 5^768 ≈ 10^536 for ML-KEM-768
+- It replays when the slider rests, on New numbers, on Replay, and the first time it scrolls into view. Plain JS with no dependencies; reduced motion shows the end state.
