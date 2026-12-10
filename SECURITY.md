@@ -1,0 +1,139 @@
+# Security
+
+Study project. Not audited, no formal proof, not for real funds or real secrets.
+
+## Threat model
+
+Attacker can:
+
+- read, modify, drop, replay and reorder any network bytes (active man in the middle)
+- record traffic today and decrypt it later with a quantum computer (harvest now, decrypt later)
+- try a downgrade: strip the post-quantum part and force classical only
+- call MCP tools without authorization, or replay old tool calls
+
+Attacker cannot:
+
+- read process memory or the files in `~/.postquantumstudy`
+- break SHA3, HKDF or ChaCha20
+
+Assets: MCP tool inputs and outputs (wallet data, mnemonics on export, private prompts) and the
+server's identity.
+
+## What is protected, and what is not
+
+| Transport | Command | In transit |
+|-----------|---------|------------|
+| PQ channel over TCP | `pq-mcp pq` | Hybrid handshake + AEAD records. The only quantum-safe transport here. |
+| Streamable HTTP | `pq-mcp http` | **Plaintext.** Loopback bind by default, `Host` and `Origin` checked, optional bearer token. Do not expose it. |
+| stdio | `pq-mcp stdio` | **Plaintext** on a local pipe. See A3. |
+
+The web UI's backend talks to the browser over plain loopback HTTP as well.
+
+## Assumptions, and how each one cracks
+
+| #   | Assumption in a normal MCP setup | Quantum status | What this code does | Where | Test |
+|-----|----------------------------------|----------------|---------------------|-------|------|
+| A1  | TLS 1.3 key exchange (X25519 / ECDHE) stays secret | Broken by Shor. Recorded traffic decrypts later. | Hybrid X25519 + ML-KEM-768; both secrets are HKDF input | `channel/handshake.rs` `derive_keys` | `round_trip_gives_equal_keys`; crack demo `classical` (explained only) |
+| A2  | Server certificate signature (ECDSA / RSA) proves identity | Broken by Shor. Attacker forges the server and sits in the middle. | Ed25519 + ML-DSA-65 over the transcript, valid only if both verify; client pins the key fingerprint | `channel/identity.rs` `verify`, `handshake.rs` `finish` | `each_half_is_required`, `wrong_server_key_rejected`, `real_key_with_attacker_signature_rejected`; demo `mitm` |
+| A3  | stdio is safe because it is local | Holds only on a trusted host. Any process that can read the pipe sees plaintext. | Documented, not fixed. `pq_info` reports per session whether it is post-quantum. | `server.rs` `TransportKind` | selftest "pq_info reports how this session is protected" |
+| A4  | AEAD is safe | Grover halves the exponent; 256-bit keys keep about 128 bits. Acceptable. | ChaCha20-Poly1305, 256-bit keys; length and direction are authenticated | `channel/record.rs` | `one_bit_flip_is_an_error`, `frame_from_the_other_direction_rejected`; demo `tamper` |
+| A5  | SHA-256 / HKDF is safe | Weakened by Grover, fine at 256 bits | Channel uses SHA3-256 and HKDF-SHA3-256 | `handshake.rs` | handshake tests |
+| A6  | A session key stays valid forever | Long sessions weaken an AEAD key | Key replaced with HKDF(old, "rekey" ‖ counter) every 2^20 messages per direction (`--rekey-after`). By count only, **not by time**. | `record.rs` `advance` | `rekey_replaces_the_key_and_stays_in_sync`, `channel_end_to_end_with_rekey` |
+| A7  | Replayed messages are harmless | A protocol problem, not a quantum one: a replayed tool call repeats an action | Sequence number is the AEAD nonce and is never sent; a replayed, dropped or reordered frame fails the tag and the session closes | `record.rs` | `replayed_frame_rejected`, `out_of_order_and_dropped_frames_rejected`; demos `replay`, `reorder` |
+| A8  | Negotiation cannot be downgraded | Attacker removes PQ from the hello | One suite, hybrid, no fallback. Both hellos are hashed; the hash is signed and is HKDF `info` | `handshake.rs` `server_respond`, `transcript_hash` | `hello_without_pq_suite_rejected`, `server_choosing_classical_suite_rejected`, `tampered_transcript_rejected`; demo `downgrade` |
+| A9  | Any client may call any tool | MCP servers often have no auth | PQ channel: optional client signature checked against `--allow-client` fingerprints. All transports: `--allow-tool` allowlist. HTTP: optional bearer token. **Off by default.** | `channel/io.rs` `accept`, `server.rs` `tool_allowed` | `client_allowlist`, integration tests `allow_tool_*`, `allow_client_*`, `http_bearer_token` |
+| A10 | Lattice problems (MLWE / MSIS) stay hard | Believed quantum-resistant, not proven | Hybrid everywhere: a lattice break alone exposes nothing while X25519 / Ed25519 stand | `derive_keys`, `identity.rs` | `each_half_is_required`, `envelope::tests::both_halves_are_required` |
+
+## Crack demos
+
+Each demo plays the attacker against the real handshake and record code. Run them with
+`pq-cli crack` (through the `crack_run` tool, in-process server), `pq-cli crack --live -t pq`
+(against a running `pq-mcp pq` listener), or the web UI's Crack menu.
+
+| Demo | Attack | Expected observation |
+|------|--------|----------------------|
+| `downgrade` | Send a classical-only hello; send a hybrid hello with the ML-KEM key removed; answer a client with a ServerHello that picks the classical suite | No ServerHello, connection closed; client refuses |
+| `mitm` | Answer with the attacker's key; present the real key with the attacker's signature; relay the real ServerHello with one bit of the key share changed | Client refuses all three; the unmodified relay is accepted (control) |
+| `replay` | Send a captured encrypted request twice | First gets a reply, second gets none and the session closes |
+| `tamper` | Flip one bit in the ciphertext, in the tag, in the length prefix | No reply, session closes |
+| `reorder` | Deliver frame 2 before frame 1 | No reply, session closes |
+| `classical` | Harvest now, decrypt later | **Explained, not executed.** |
+
+A demo reports `defended: true` only if every attempt was made and refused.
+`attacks::tests::demos_detect_an_undefended_server` checks that a demo does fail against a
+server that answers a classical hello.
+
+### Why a recorded classical handshake falls, and this one does not
+
+A classical handshake puts two X25519 public keys on the wire. Shor's algorithm computes the
+private key from either one, hence the shared secret, hence the traffic keys: every recorded
+frame decrypts, years later, with no interaction.
+
+Here the recording also holds an ML-KEM-768 public key and ciphertext, and the traffic keys are
+
+    master = HKDF-SHA3-256(salt = nonces, ikm = ss_mlkem || ss_x25519, info = "pq-mcp/v1" || transcript_hash)
+
+Shor gives `ss_x25519` only. Without `ss_mlkem` the HKDF input has 256 unknown bits, and
+recovering it means solving Module-LWE, for which no efficient quantum algorithm is known. The
+same construction covers the opposite failure: if ML-KEM is broken, `ss_x25519` is still unknown
+to a classical attacker.
+
+No quantum computer was used. This is an argument from Shor's algorithm and from the KDF
+construction, which is why the demo is marked "not executed".
+
+## Canonical encoding
+
+Abelian ASA-2026-001 / ABEL-001 (critical, disclosed 12 Oct 2026): a RingCT spend was accepted
+if its ring signature verified and its serial number, `Hash(serialize(key image))`, was new. The
+decoder checked only lengths, not that each polynomial coefficient was in the centered range
+±(q−1)/2. Verification reduces mod q, so a key image with one coefficient shifted by ±q verified
+as the same value but serialized to different bytes, hence a different serial number. One coin
+could be spent several times. The fix: range-check coefficients in the decoder, before hashing.
+
+Rule: **every value this code decodes has exactly one accepted byte encoding, and the decoder
+rejects everything else before the bytes are hashed, compared or stored.** Otherwise what the
+cryptography verifies and what the bookkeeping identifies can disagree.
+
+Audit of this code (10 Dec 2026), per decoder:
+
+| Value | Bytes feed into | Aliases possible? | Result |
+|-------|-----------------|-------------------|--------|
+| X25519 public key (both hellos) | transcript hash | **Yes**: bit 255 is ignored, and p..2^255−1 alias 0..18 | **Was accepted. Fixed**: `x25519_is_canonical` |
+| Ed25519 public key (in the hybrid key) | fingerprint (pin, allowlist) | **Yes**: y ≥ p, small-order points | **Was accepted. Fixed**: re-encode and compare, refuse weak keys |
+| Ed25519 signature | — | **Yes** with lenient verify (R encoding) | **Fixed**: `verify_strict`. S ≥ L was already refused |
+| ClientHello suite list | transcript hash | **Yes**: duplicates, any order | **Was accepted. Fixed**: must be strictly ascending |
+| ML-KEM-768 / 1024 public key | transcript hash, envelope KDF | Yes in principle: a coefficient ≥ q (the ABEL-001 shape) | Already refused by the `ml-kem` crate (FIPS 203 modulus check). Test added |
+| ML-KEM ciphertext | transcript hash | No: fixed length, compressed coefficients use every bit pattern | OK |
+| ML-DSA-65 / 87 public key | fingerprint, wallet address | No: fixed length; t1 is 10 bits per coefficient, all in range | OK |
+| ML-DSA signature | — | Yes in principle: hint padding and ordering | Already refused by the `ml-dsa` crate. Test added: every bit of the hint section |
+| ServerHello, ClientFinish, hybrid key | transcript hash | Fixed layout | Trailing bytes refused; decode→encode is the identity (test) |
+| Record frame | — | No | Replay protection is a counter, not a hash of the frame, so there is no cache to bypass by re-encoding (test) |
+| Version, suite bytes | transcript hash | No: one byte, exact match | OK |
+| JSON-RPC message in a PQ frame | handler | Yes: whitespace, key order, duplicate keys | Not used as an identity anywhere. Parsed once and re-serialized, so the handler sees one interpretation |
+| BIP-39 mnemonic text | wallet identity | Yes: spacing | Identity is the derived address, not the text; a re-spaced phrase is refused as a duplicate (selftest) |
+| secp256k1 key in the envelope | envelope KDF | Compressed only (33 bytes fixed); x ≥ p refused by `k256` | OK |
+
+Tests: `mcp/src/channel/tests_canonical.rs`. The added checks run on public data only; no
+secret-dependent branch was introduced.
+
+## Known limitations
+
+- Toy. Not audited. No formal analysis of the handshake.
+- Secrets at rest are plaintext JSON (mode 0600) in `~/.postquantumstudy`: wallet mnemonics and
+  the channel identity seeds. Outside the threat model above, but real.
+- Key shares are ephemeral, so stealing the server identity later does not decrypt recorded
+  sessions. But a client's first connection without `--server-key` is trust on first use and
+  can be intercepted.
+- A6: rekey by message count only.
+- A9: authorization is off unless configured.
+- No session resumption, no 0-RTT, no certificate chain or revocation: one pinned key.
+- The record layer does not hide message lengths or timing.
+- The server signs with the deterministic variants of Ed25519 and ML-DSA; no fault-injection
+  countermeasures.
+- Dependencies `ml-dsa` 0.1 and `ml-kem` 0.3 are young crates.
+- Wallet side (ported from test-quantum) uses different parameters from the channel: ML-DSA-87,
+  ML-KEM-1024 + secp256k1, HKDF-SHA256, XChaCha20-Poly1305. Messages are signed raw, with no
+  domain or chain binding: a signature is replayable wherever the same message is meaningful.
+- The wallet address looks like an EVM address but is not a secp256k1 account. Funds sent to it
+  are not recoverable.
+- stdio: a line that is not JSON is ignored by the SDK rather than answered with -32700.
