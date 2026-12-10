@@ -132,6 +132,7 @@ make uninstall      # remove it again
 make cli            # chat with a model that calls the MCP tools (section 8)
 make test           # unit and integration tests only: no API key, no tokens
 make testgrok       # one-off: a real model (Grok, XAI_API_KEY) drives the MCP tools
+make testclaude     # the same with Claude (ANTHROPIC_API_KEY or MYANTHROPIC_API_KEY)
 make web-autotest   # drive the real page in headless Chrome
 make assets         # regenerate the page's images (needs XAI_API_KEY)
 ```
@@ -239,7 +240,7 @@ first key it finds in the environment:
 | Variable | Provider | Default model |
 |---|---|---|
 | `XAI_API_KEY` | xAI (Grok) | `grok-4.7` |
-| `ANTHROPIC_API_KEY` | Anthropic (Claude) | `claude-opus-5-5` |
+| `ANTHROPIC_API_KEY`, or `MYANTHROPIC_API_KEY` | Anthropic (Claude) | `claude-opus-5-5` |
 | `OPENAI_API_KEY` | OpenAI | `gpt-5.5` |
 | `MUSE_API_KEY` | Meta Model API (Muse) | `muse-spark-1.3` |
 
@@ -269,9 +270,14 @@ Some providers refuse a request that says "crack" or "attack": xAI answered
 403 to "Run all the crack demos". "Run every demo of the channel self-test"
 works, and the model still picks `crack_run`.
 
-Tested live with xAI and Muse. OpenAI answered 429 (account has no credits).
-Anthropic was tested only against a scripted stand-in (`cli/tests/chat.rs`),
-because no key was available.
+Tested live with xAI (`grok-4.7`), Meta (`muse-spark-1.3`) and Anthropic
+(`claude-opus-5-5`): each passes the six-step scenario of `make testgrok`.
+OpenAI was not run (the account had no credits).
+
+Found only with a real model: Claude's reply was cut off at the output limit
+when it had to repeat a 2,592-byte public key and a 4,627-byte signature in
+one `verify_message` call. So `verify_message` also takes `wallet` (a saved
+wallet's key and address are used), and the limit is 32,000 tokens.
 
 ## 9. Crack the assumptions
 
