@@ -189,6 +189,7 @@ pub const WALLETS_URI: &str = "pq://wallets";
 pub const INFO_URI: &str = "pq://info";
 pub const SECURITY_URI: &str = "pq://security/assumptions";
 pub const SPEC_URI: &str = "pq://spec";
+pub const WORKLOG_URI: &str = "pq://worklog";
 pub const WALLET_URI_PREFIX: &str = "pq://wallet/";
 
 fn object(value: Value) -> Arc<JsonObject> {
@@ -377,7 +378,7 @@ pub fn all_tools() -> Vec<Tool> {
         tool(
             "crack_run",
             "Crack a security assumption",
-            "Play the attacker against the post-quantum channel code: downgrade, mitm, replay, tamper, reorder, or classical (explained, not executed). 'all' runs every demo and reports progress.",
+            "Play the attacker against the post-quantum channel code: downgrade, mitm, replay, tamper, reorder, canonical (non-canonical encodings, the ABEL-001 edge cases), or classical (explained, not executed). 'all' runs every demo and reports progress.",
             schema(
                 json!({ "demo": { "type": "string", "enum": crack_choices(), "description": "Which demo" } }),
                 &["demo"],
@@ -694,7 +695,11 @@ impl PqServer {
                 .with_mime_type("text/markdown"),
             Resource::new(SPEC_URI, "spec")
                 .with_title("Technical specification")
-                .with_description("docs/SPEC.md")
+                .with_description("docs/SPEC.md: handshake and record layer, test list, commit plan, order of work")
+                .with_mime_type("text/markdown"),
+            Resource::new(WORKLOG_URI, "worklog")
+                .with_title("Worklog")
+                .with_description("docs/WORKLOG.md: what was done, what failed, what was decided")
                 .with_mime_type("text/markdown"),
             Resource::new(WALLETS_URI, "wallets")
                 .with_title("Wallets")
@@ -722,6 +727,7 @@ impl PqServer {
             INFO_URI => (json_text(&self.pq_info()), "application/json"),
             SECURITY_URI => (docs::SECURITY_MD.to_string(), "text/markdown"),
             SPEC_URI => (docs::SPEC_MD.to_string(), "text/markdown"),
+            WORKLOG_URI => (docs::WORKLOG_MD.to_string(), "text/markdown"),
             WALLETS_URI => {
                 let wallets = self.app.store.list_wallets().map_err(internal)?;
                 let list: Vec<Value> = wallets.iter().map(|w| w.summary_json()).collect();
@@ -766,7 +772,7 @@ impl PqServer {
                 "crack_assumptions",
                 Some("Run the crack demos and explain which security assumption each one attacks"),
                 Some(vec![PromptArgument::new("demo")
-                    .with_description("downgrade, mitm, replay, tamper, reorder, classical or all")
+                    .with_description("downgrade, mitm, replay, tamper, reorder, canonical, classical or all")
                     .with_required(false)]),
             )
             .with_title("Crack the security assumptions"),

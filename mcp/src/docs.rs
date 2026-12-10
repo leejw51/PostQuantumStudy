@@ -5,6 +5,9 @@ pub const SECURITY_MD: &str = include_str!("../../SECURITY.md");
 /// docs/SPEC.md, served as the `pq://spec` resource.
 pub const SPEC_MD: &str = include_str!("../../docs/SPEC.md");
 
+/// docs/WORKLOG.md, served as the `pq://worklog` resource.
+pub const WORKLOG_MD: &str = include_str!("../../docs/WORKLOG.md");
+
 pub const INSTRUCTIONS: &str = "Post-quantum wallet server. Wallets are ML-DSA-87 (FIPS 204) key pairs \
 persisted on the server; tools never return a mnemonic except wallet_export_mnemonic with confirm=true. \
 ML-DSA has no public key recovery: verify_message needs the public key, and checks it against the address when one is given. \

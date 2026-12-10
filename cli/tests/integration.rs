@@ -421,14 +421,14 @@ async fn crack_demos_against_the_live_pq_listener() {
         fingerprint,
     };
     let reports = pq_mcp::attacks::run_all(&target).await;
-    assert_eq!(reports.len(), 6);
+    assert_eq!(reports.len(), pq_mcp::attacks::DEMOS.len());
     for r in &reports {
         assert!(r.target.starts_with("live server"));
         if r.executed {
             assert!(r.defended, "{}: {:#?}", r.id, r.steps);
         }
     }
-    assert_eq!(reports.iter().filter(|r| r.executed).count(), 5);
+    assert_eq!(reports.iter().filter(|r| r.executed).count(), 6);
     let mut c = McpClient::connect(server.pq())
         .await
         .expect("server survived the attacks");
@@ -736,7 +736,7 @@ fn cli_demo_selftest_and_crack_over_every_transport() {
         let (ok, out, err) = run(&["crack"]);
         assert!(ok, "{t:?} crack: {err}");
         assert!(
-            out.contains("5 of 5 executed attacks were refused"),
+            out.contains("6 of 6 executed attacks were refused"),
             "{out}"
         );
         assert!(out.contains("EXPLAINED (not executed)"));
@@ -757,7 +757,7 @@ fn cli_demo_selftest_and_crack_over_every_transport() {
         ],
     );
     assert!(ok, "{err}");
-    assert_eq!(out.matches("] DEFENDED").count(), 5, "{out}");
+    assert_eq!(out.matches("] DEFENDED").count(), 6, "{out}");
     assert!(out.contains("live server at"));
 
     // Trust on first use: warns once, remembers, then pins.

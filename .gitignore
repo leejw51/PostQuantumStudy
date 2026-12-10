@@ -2,3 +2,4 @@ target/
 web/frontend/dist/
 web/frontend/target/
 .DS_Store
+.run/

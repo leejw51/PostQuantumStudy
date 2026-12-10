@@ -1,6 +1,7 @@
 //! MCP client library for pq-mcp. See `docs/SPEC.md`.
 #![forbid(unsafe_code)]
 
+pub mod chat;
 pub mod client;
 pub mod selftest;
 

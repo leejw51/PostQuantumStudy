@@ -141,7 +141,7 @@ async fn wallet_flow_over_every_transport() {
             .iter()
             .filter(|m| **m == "notifications/progress")
             .count(),
-        6,
+        7,
         "{methods:?}"
     );
 
@@ -180,7 +180,7 @@ async fn live_crack_selftest_and_local_only() {
     assert_eq!(crack["all_defended"], true, "{crack}");
     assert_eq!(
         (crack["executed"].clone(), crack["defended"].clone()),
-        (json!(5), json!(5))
+        (json!(6), json!(6))
     );
     assert!(crack["reports"][0]["target"]
         .as_str()

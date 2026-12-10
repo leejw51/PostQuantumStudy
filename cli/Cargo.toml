@@ -23,4 +23,5 @@ reqwest.workspace = true
 hex.workspace = true
 
 [dev-dependencies]
+axum.workspace = true
 tempfile.workspace = true

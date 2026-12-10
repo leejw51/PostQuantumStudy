@@ -1,10 +1,40 @@
 .DEFAULT_GOAL := help
-.PHONY: help build test check fmt demo crack selftest serve web web-build web-autotest clean
+.PHONY: help start end mcp cli build test check fmt demo crack selftest serve web web-build web-autotest clean
 
 CHROME ?= /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  make %-14s %s\n", $$1, $$2}'
+
+RUN := .run
+WEB_ADDR ?= 127.0.0.1:8080
+
+start: build web-build ## Start the web console in the background (http://$(WEB_ADDR))
+	@mkdir -p $(RUN)
+	@if [ -f $(RUN)/web.pid ] && kill -0 "$$(cat $(RUN)/web.pid)" 2>/dev/null; then \
+	  echo "already running (pid $$(cat $(RUN)/web.pid)): http://$(WEB_ADDR)"; \
+	else \
+	  nohup target/debug/pq-web --addr $(WEB_ADDR) > $(RUN)/web.log 2>&1 & echo $$! > $(RUN)/web.pid; \
+	  sleep 1; \
+	  if kill -0 "$$(cat $(RUN)/web.pid)" 2>/dev/null; then \
+	    echo "web console: http://$(WEB_ADDR)  (log: $(RUN)/web.log, stop with: make end)"; \
+	  else \
+	    echo "failed to start:"; cat $(RUN)/web.log; rm -f $(RUN)/web.pid; exit 1; \
+	  fi; \
+	fi
+
+end: ## Stop the web console started by `make start`
+	@if [ -f $(RUN)/web.pid ] && kill -0 "$$(cat $(RUN)/web.pid)" 2>/dev/null; then \
+	  kill "$$(cat $(RUN)/web.pid)" && echo "stopped (pid $$(cat $(RUN)/web.pid))"; \
+	else \
+	  echo "not running"; \
+	fi; rm -f $(RUN)/web.pid
+
+mcp: build ## Run the MCP server: HTTP on 127.0.0.1:8787/mcp, PQ channel on 127.0.0.1:8788
+	cargo run -q -p pq-mcp -- serve
+
+cli: build ## Chat with a model that uses the MCP tools (XAI_API_KEY, ANTHROPIC_API_KEY, OPENAI_API_KEY or MUSE_API_KEY)
+	@target/debug/pq-cli chat $(ARGS)
 
 build: ## Build server, CLI and web backend
 	cargo build --workspace

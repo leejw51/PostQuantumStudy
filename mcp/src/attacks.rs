@@ -129,6 +129,7 @@ pub const DEMOS: &[&str] = &[
     "replay",
     "tamper",
     "reorder",
+    "canonical",
     "classical",
 ];
 
@@ -141,6 +142,7 @@ pub async fn run(id: &str, target: &Target) -> Result<Report, String> {
         "replay" => replay(target).await,
         "tamper" => tamper(target).await,
         "reorder" => reorder(target).await,
+        "canonical" => canonical(target).await,
         "classical" => classical(),
         other => return Err(format!("unknown demo {other:?}; choose one of {DEMOS:?}")),
     };
@@ -515,6 +517,192 @@ async fn reorder(target: &Target) -> Report {
 }
 
 /// The harvest-now-decrypt-later argument. Not executed: no quantum computer.
+const MLKEM_Q: u16 = 3329;
+
+/// Coefficient `i` of an ML-KEM ByteEncode_12 string (12 bits each).
+fn kem_coeff(bytes: &[u8], i: usize) -> Option<u16> {
+    let at = i / 2 * 3;
+    let (b0, b1, b2) = (
+        u16::from(*bytes.get(at)?),
+        u16::from(*bytes.get(at + 1)?),
+        u16::from(*bytes.get(at + 2)?),
+    );
+    Some(if i.is_multiple_of(2) {
+        b0 | (b1 & 0x0f) << 8
+    } else {
+        b1 >> 4 | b2 << 4
+    })
+}
+
+fn set_kem_coeff(bytes: &mut [u8], i: usize, v: u16) {
+    let at = i / 2 * 3;
+    if at + 2 >= bytes.len() {
+        return;
+    }
+    if i.is_multiple_of(2) {
+        bytes[at] = v as u8;
+        bytes[at + 1] = (bytes[at + 1] & 0xf0) | (v >> 8) as u8;
+    } else {
+        bytes[at + 1] = (bytes[at + 1] & 0x0f) | ((v & 0x0f) << 4) as u8;
+        bytes[at + 2] = (v >> 4) as u8;
+    }
+}
+
+/// The edge cases of Abelian ASA-2026-001 (ABEL-001): a second byte encoding
+/// of the same logical value. Each one must be refused at decode.
+async fn canonical(target: &Target) -> Report {
+    let mut r = blank(
+        "canonical",
+        &["A8", "A10"],
+        "Non-canonical encodings (ABEL-001 edge cases)",
+        "Send a value in a second byte encoding: the cryptography would treat it as the same value, but everything keyed on bytes (transcript hash, fingerprint) would see a different one. In Abelian this gave one coin several serial numbers.",
+        "Every decoder accepts exactly one byte form per value and checks it at the boundary, before anything is hashed or stored. Verification and bookkeeping therefore cannot disagree.",
+    );
+    // Control: the unmodified hello must be answered, or the refusals below
+    // would prove nothing.
+    let genuine = match genuine_exchange(target).await {
+        Ok((hs, sh)) => {
+            r.steps.push(step(
+                "control: send a genuine ClientHello",
+                format!("server answered with a {}-byte ServerHello", sh.len()),
+                true,
+            ));
+            hs
+        }
+        Err(e) => {
+            r.steps.push(step(
+                "control: send a genuine ClientHello",
+                format!("no answer: {e}"),
+                false,
+            ));
+            return r;
+        }
+    };
+    let Ok(base) = ClientHello::decode(genuine.hello_bytes()) else {
+        return r;
+    };
+
+    // 1. ABEL-001 itself: one lattice coefficient shifted by +q.
+    let shiftable = (0..768).find_map(|i| {
+        let c = kem_coeff(&base.mlkem_pk, i)?;
+        (c + MLKEM_Q < 4096).then_some((i, c))
+    });
+    if let Some((i, c)) = shiftable {
+        let mut alias = base.clone();
+        set_kem_coeff(&mut alias.mlkem_pk, i, c + MLKEM_Q);
+        r.steps.push(
+            hello_is_refused(
+                target,
+                &alias.encode(),
+                &format!(
+                    "the same hello with ML-KEM coefficient {i} written as {} instead of {c} (+q, equal mod {MLKEM_Q})",
+                    c + MLKEM_Q
+                ),
+            )
+            .await,
+        );
+    }
+
+    // 2. X25519 ignores bit 255: same key, same shared secret, other bytes.
+    let mut alias = base.clone();
+    alias.x25519_pk[31] |= 0x80;
+    r.steps.push(
+        hello_is_refused(
+            target,
+            &alias.encode(),
+            "the same hello with the unused top bit of the X25519 key set",
+        )
+        .await,
+    );
+
+    // 3. u and u + p are the same field element (p = 2^255 - 19).
+    let mut alias = base.clone();
+    alias.x25519_pk = [0xff; 32];
+    alias.x25519_pk[0] = 0xed + 9;
+    alias.x25519_pk[31] = 0x7f;
+    r.steps.push(
+        hello_is_refused(
+            target,
+            &alias.encode(),
+            "a hello whose X25519 key is 9 + p, an unreduced alias of the base point 9",
+        )
+        .await,
+    );
+
+    // 4. One offer, several spellings of the suite list.
+    let mut alias = base.clone();
+    alias.suites = vec![SUITE_X25519_MLKEM768, SUITE_X25519_MLKEM768];
+    r.steps.push(
+        hello_is_refused(
+            target,
+            &alias.encode(),
+            "the same hello with the suite listed twice [0x11, 0x11]",
+        )
+        .await,
+    );
+    let mut alias = base.clone();
+    alias.suites = vec![SUITE_X25519_MLKEM768, SUITE_X25519_ONLY];
+    r.steps.push(
+        hello_is_refused(
+            target,
+            &alias.encode(),
+            "the same offer with the suite list out of order [0x11, 0x01]",
+        )
+        .await,
+    );
+
+    // 5. Trailing bytes after a complete message.
+    let mut padded = base.encode();
+    padded.push(0);
+    r.steps.push(
+        hello_is_refused(
+            target,
+            &padded,
+            "the genuine hello with one extra zero byte appended",
+        )
+        .await,
+    );
+
+    // 6. The client applies the same rule to what the server sends.
+    match genuine_exchange(target).await {
+        Ok((hs, sh)) => {
+            if let Ok(mut hello) = ServerHello::decode(&sh) {
+                hello.x25519_pk[31] |= 0x80;
+                let attempt = "relay the real ServerHello with the top bit of its X25519 key set";
+                r.steps
+                    .push(match hs.finish(&hello.encode(), &target.pin()) {
+                        Err(e) => step(
+                            attempt,
+                            format!("client refused: {e}"),
+                            matches!(e, ChannelError::InvalidKey(_)),
+                        ),
+                        Ok(_) => step(attempt, "client ACCEPTED the alias", false),
+                    });
+            }
+            let mut padded = sh.clone();
+            padded.push(0);
+            let attempt = "relay the real ServerHello with one extra byte appended";
+            if let Ok(hs) = ClientHandshake::start() {
+                // A fresh handshake: only the decoder is under test here.
+                r.steps.push(match hs.finish(&padded, &target.pin()) {
+                    Err(e) => step(
+                        attempt,
+                        format!("client refused: {e}"),
+                        matches!(e, ChannelError::Malformed(_)),
+                    ),
+                    Ok(_) => step(attempt, "client ACCEPTED trailing bytes", false),
+                });
+            }
+        }
+        Err(e) => r.steps.push(step(
+            "fetch a ServerHello for the client-side checks",
+            format!("failed: {e}"),
+            false,
+        )),
+    }
+    r
+}
+
 fn classical() -> Report {
     let mut r = blank(
         "classical",

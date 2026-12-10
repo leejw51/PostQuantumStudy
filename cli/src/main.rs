@@ -6,7 +6,11 @@ use std::path::PathBuf;
 
 use anyhow::{anyhow, bail, Context, Result};
 use clap::{Parser, Subcommand, ValueEnum};
-use pq_cli::{client::Endpoint, selftest, McpClient};
+use pq_cli::{
+    chat::{Chat, Event, Provider, WITHHELD_TOOLS},
+    client::Endpoint,
+    selftest, McpClient,
+};
 use pq_mcp::{attacks, channel::ServerPin, store::Store};
 use serde_json::{json, Value};
 
@@ -106,7 +110,7 @@ enum Command {
     /// Crack the security assumptions. Default: through the crack_run tool.
     /// With --live: attack the PQ listener at --addr directly from this process
     Crack {
-        /// downgrade, mitm, replay, tamper, reorder, classical or all
+        /// downgrade, mitm, replay, tamper, reorder, canonical, classical or all
         #[arg(default_value = "all")]
         demo: String,
         #[arg(long)]
@@ -114,6 +118,22 @@ enum Command {
     },
     /// Run the conformance checklist against the server
     Selftest,
+    /// Chat with a language model that can call the server's tools.
+    /// Needs one of XAI_API_KEY, ANTHROPIC_API_KEY, OPENAI_API_KEY, MUSE_API_KEY
+    Chat {
+        /// xai (grok), anthropic (claude), openai (gpt) or muse (meta)
+        /// [default: the first one whose API key is set, in that order]
+        #[arg(long, short = 'p')]
+        provider: Option<String>,
+        /// Model id [default: the provider's default]
+        #[arg(long, short = 'm')]
+        model: Option<String>,
+        /// Allow destructive tools (wallet_delete) without asking
+        #[arg(long)]
+        yes: bool,
+        /// One message; print the reply and exit. Without it: interactive
+        message: Vec<String>,
+    },
     /// Print this client's identity fingerprint (for the server's --allow-client)
     Identity,
 }
@@ -621,7 +641,163 @@ async fn dispatch(cli: &Cli, client: &mut McpClient) -> Result<()> {
                 bail!("{failed} check(s) failed");
             }
         }
+        Command::Chat {
+            provider,
+            model,
+            yes,
+            message,
+        } => chat(client, provider.as_deref(), model.clone(), *yes, message).await?,
         Command::Identity => {}
+    }
+    Ok(())
+}
+
+fn pick_provider(name: Option<&str>) -> Result<Provider> {
+    if let Some(name) = name {
+        return Provider::parse(name).ok_or_else(|| {
+            anyhow!("unknown provider {name:?}; use xai, anthropic, openai or muse")
+        });
+    }
+    Provider::available().first().copied().ok_or_else(|| {
+        anyhow!(
+            "no API key found: set XAI_API_KEY, ANTHROPIC_API_KEY, OPENAI_API_KEY or MUSE_API_KEY"
+        )
+    })
+}
+
+fn one_line(text: &str, max: usize) -> String {
+    let flat: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if flat.chars().count() > max {
+        format!("{}…", flat.chars().take(max).collect::<String>())
+    } else {
+        flat
+    }
+}
+
+fn read_line(prompt: &str) -> Option<String> {
+    use std::io::Write;
+    print!("{prompt}");
+    let _ = std::io::stdout().flush();
+    let mut line = String::new();
+    match std::io::stdin().read_line(&mut line) {
+        Ok(n) if n > 0 => Some(line.trim().to_string()),
+        _ => None,
+    }
+}
+
+async fn chat(
+    client: &mut McpClient,
+    provider: Option<&str>,
+    model: Option<String>,
+    yes: bool,
+    message: &[String],
+) -> Result<()> {
+    use std::io::IsTerminal;
+    let (tools, _) = client.list_all("tools/list", "tools").await?;
+    let mut chat = Chat::new(pick_provider(provider)?, model, &tools).map_err(|e| anyhow!(e))?;
+    let one_shot = !message.is_empty();
+    let interactive = !one_shot && std::io::stdin().is_terminal();
+
+    let mut approve = |name: &str, arguments: &Value| -> bool {
+        if yes {
+            return true;
+        }
+        if !interactive {
+            eprintln!(
+                "  (declined {name}: destructive tools need --yes outside an interactive chat)"
+            );
+            return false;
+        }
+        let answer = read_line(&format!("  allow {name} {arguments}? [y/N] "));
+        matches!(answer.as_deref(), Some("y" | "Y" | "yes"))
+    };
+    let mut on_event = |event: Event<'_>| match event {
+        Event::ToolCall { name, arguments } => {
+            eprintln!("  -> {name} {}", one_line(&arguments.to_string(), 100));
+        }
+        Event::ToolResult {
+            name,
+            is_error,
+            text,
+        } => eprintln!(
+            "  <- {name}{} {}",
+            if is_error { " ERROR" } else { "" },
+            one_line(text, 140)
+        ),
+    };
+
+    if one_shot {
+        let reply = chat
+            .send(client, &message.join(" "), &mut approve, &mut on_event)
+            .await
+            .map_err(|e| anyhow!(e))?;
+        println!("{reply}");
+        return Ok(());
+    }
+
+    eprintln!(
+        "chat: {} ({}), {} pq-mcp tools over {}",
+        chat.provider.name(),
+        chat.model,
+        chat.tool_names().len(),
+        client.transport_name
+    );
+    eprintln!(
+        "Your messages and tool results go to the provider's API. Tools that handle a mnemonic ({}) are not given to the model.",
+        WITHHELD_TOOLS.join(", ")
+    );
+    eprintln!("Commands: /tools  /provider NAME  /model ID  /clear  /quit\n");
+    while let Some(line) = read_line("you> ") {
+        let mut words = line.split_whitespace();
+        match (words.next(), words.next()) {
+            (None, _) => continue,
+            (Some("/quit" | "/exit" | "/q"), _) => break,
+            (Some("/help"), _) => {
+                eprintln!("/tools  /provider xai|anthropic|openai|muse  /model ID  /clear  /quit")
+            }
+            (Some("/tools"), _) => eprintln!("{}", chat.tool_names().join("  ")),
+            (Some("/clear"), _) => {
+                chat.clear();
+                eprintln!("history cleared");
+            }
+            (Some("/provider"), None) => {
+                let names: Vec<&str> = Provider::available().iter().map(|p| p.name()).collect();
+                eprintln!(
+                    "current: {}; keys set for: {}",
+                    chat.provider.name(),
+                    names.join(", ")
+                );
+            }
+            (Some("/provider"), Some(name)) => {
+                // A new provider starts a new conversation: histories are
+                // kept in each provider's own format.
+                match pick_provider(Some(name))
+                    .and_then(|p| Chat::new(p, None, &tools).map_err(|e| anyhow!(e)))
+                {
+                    Ok(new) => {
+                        chat = new;
+                        eprintln!(
+                            "now {} ({}), new conversation",
+                            chat.provider.name(),
+                            chat.model
+                        );
+                    }
+                    Err(e) => eprintln!("error: {e}"),
+                }
+            }
+            (Some("/model"), Some(id)) => {
+                chat.model = id.to_string();
+                eprintln!("model set to {id}");
+            }
+            (Some("/model"), None) => eprintln!("current: {}", chat.model),
+            (Some(command), _) if command.starts_with('/') => {
+                eprintln!("unknown command {command}; try /help")
+            }
+            _ => match chat.send(client, &line, &mut approve, &mut on_event).await {
+                Ok(reply) => println!("\n{}> {reply}\n", chat.provider.name()),
+                Err(e) => eprintln!("error: {e}\n"),
+            },
+        }
     }
     Ok(())
 }
