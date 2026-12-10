@@ -57,6 +57,7 @@ Each demo plays the attacker against the real handshake and record code. Run the
 | `replay` | Send a captured encrypted request twice | First gets a reply, second gets none and the session closes |
 | `tamper` | Flip one bit in the ciphertext, in the tag, in the length prefix | No reply, session closes |
 | `reorder` | Deliver frame 2 before frame 1 | No reply, session closes |
+| `oversize` | The ABEL-004 class: announce a 4 GiB first message; inside a session announce 4 GiB, 1 MiB + 1, 0 and 15 bytes, and send 8 | Connection closes on the length prefix; nothing is allocated. A genuine request is answered (control) |
 | `canonical` | The ABEL-001 class: send a hello where one value has a second byte form (ML-KEM coefficient + q, X25519 key with the top bit set or as 9 + p, suite list repeated or unsorted, one trailing byte); answer a client with a re-encoded ServerHello | Server sends no ServerHello; client refuses. The unmodified hello is answered (control) |
 | `classical` | Harvest now, decrypt later | **Explained, not executed.** |
 
@@ -138,6 +139,40 @@ secret-dependent branch was introduced.
 - The language choice is the only thing kept in `localStorage`.
 - `POST /api/autotest` writes a file and exists for the headless browser test.
   It answers 404 unless `pq-web` was started with `--autotest-report`.
+
+## The other three findings of ASA-2026-001
+
+The web console's "ASA-2026-001 edge cases" button (`POST /api/advisory`)
+tries each against the running server. ABEL-001 is the section above.
+
+| Finding | In Abelian | Here | Check |
+|---|---|---|---|
+| ABEL-002 | wallet creation printed root seed material | `wallet_create` returns public keys only; the mnemonic leaves through one tool with `confirm=true`; nothing secret is logged | creates a wallet, then searches every tool output and the server log for its mnemonic; `mcp/tests/secrets.rs` does the same with trace logging requested |
+| ABEL-003 | RPC with no authentication and no bind restriction | listeners bind to loopback by default; HTTP refuses a foreign `Host` or `Origin` | binds checked, two foreign requests refused with 403 |
+| ABEL-004 | oversized P2P message allocated before being checked | length checked against the limit before allocation, in the handshake and in records | the `oversize` demo |
+
+ABEL-003 is only partly answered: on loopback there is still no
+authentication unless `--token` (HTTP) or `--allow-client` (PQ channel) is
+set, so any local process can call every tool.
+
+One real leak of the ABEL-002 kind was found here and fixed: with
+`PQ_MCP_LOG=trace` the MCP library logged whole messages, so an exported or
+imported mnemonic reached the log. The library is now held at info whatever
+`PQ_MCP_LOG` says.
+
+## Keys in memory
+
+Secrets are wiped when they go out of scope: traffic keys, the HKDF input and
+master secret, identity seeds, wallet entropy, the BIP-39 seed, the ML-DSA
+seed, envelope shared secrets and keys, mnemonics held in memory, and the
+buffers used to read and write key files (`zeroize`). `ml-dsa`, `ml-kem`,
+`k256` and the dalek key types wipe themselves on drop. No secret type has
+`Debug`, except the stored wallet record, whose `Debug` prints `<redacted>`.
+
+Limits: this is best effort. Rust may leave copies when a value moves, JSON
+parsing copies strings, and a mnemonic returned by `wallet_export_mnemonic`
+or passed to `wallet_import` lives in request and reply buffers that are not
+wiped. Memory is not locked, so it can reach swap or a core dump.
 
 ## The chat command
 

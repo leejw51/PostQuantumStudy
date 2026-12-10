@@ -18,6 +18,48 @@ does not protect.
 Wallets and identities are stored in `~/.postquantumstudy` (override with
 `--data-dir` or `$PQSTUDY_HOME`).
 
+## Use it from Claude Code
+
+```sh
+make install        # builds pqmcp, registers it with Claude Code, prints sample prompts
+```
+
+The program is `pqmcp`:
+
+| Command | What it does |
+|---|---|
+| `pqmcp` | the MCP server on stdin/stdout (what Claude Code starts) |
+| `pqmcp install` | copies itself to `~/.postquantumstudy/bin/pqmcp`, runs `claude mcp add`, prints how to use it |
+| `pqmcp guide` | the sample prompts again |
+| `pqmcp uninstall` | unregisters and deletes the copy; wallets are kept |
+| `pqmcp help` | every command (`http`, `pq`, `serve`, `identity`, ...) |
+
+`install` takes `--scope local` (this project only, the default), `user` (all
+your projects) or `project` (shared `.mcp.json`), and `--print` to only show
+what it would do. Then start `claude`, check `/mcp`, and ask in plain words:
+
+```
+> Create a post-quantum wallet called alice and show me its address.
+> Sign the message "I approve transfer 42" with the alice wallet.
+> Verify that signature against the message and alice's public key.
+> Change one word of the message and verify again. It should fail.
+> Seal the text "meet at noon" for alice with context "notes", then open it.
+> Run all the crack demos and tell me which assumption each one tests.
+```
+
+Claude Code reaches the server over a local pipe, which is plaintext. What
+Claude reads from a tool goes to the model provider. (`pq-mcp` is the same
+program under its older name; the test tools use that one.)
+
+## Checklist
+
+| Question | Answer | Where it is checked |
+|---|---|---|
+| Standard algorithms from maintained crates? | ML-KEM-768/1024 (`ml-kem` 0.3), ML-DSA-65/87 (`ml-dsa` 0.1), X25519, Ed25519, ChaCha20-Poly1305, SHA-3, HKDF: all RustCrypto or dalek crates. Nothing hand-written. The two lattice crates are young and have had no independent audit that we know of. | `mcp/Cargo.toml` |
+| Secret keys out of logs and tool output? | Yes. Only `wallet_export_mnemonic` with `confirm=true` returns a secret. `Debug` on a stored wallet prints `<redacted>`. The MCP library is held at log level info, because below that it logs whole messages. | `mcp/tests/secrets.rs` (trace logging requested, every tool output and the log searched), store unit tests, the ABEL-002 check in the web console |
+| Keys wiped from memory after use? | Yes, as far as the language allows: session keys, shared secrets, seeds, mnemonics and file buffers are `Zeroizing`; key types wipe themselves on drop. Not covered: copies the allocator, the JSON layer or the OS made, and an exported mnemonic once it is in a reply. | `handshake.rs`, `record.rs`, `identity.rs`, `wallet.rs`, `envelope.rs`, `store.rs` |
+| Tests and README? | 90 workspace tests, 7 frontend tests, a 47-point MCP self-test, a browser test of the web console. This file. | `make check`, `make web-autotest` |
+
 ## Run
 
 ```sh
@@ -167,6 +209,10 @@ inspector, self-test.
 - **Break the assumptions** runs each attack demo, live against the running PQ
   listener or through the `crack_run` tool, and plays it back step by step in
   a 3D view (client, server, attacker, the two-strand hybrid channel).
+- **ASA-2026-001 edge cases** (same page): one button tries all four findings
+  of Abelian's advisory against the running server: non-canonical encodings
+  (ABEL-001), secrets in output or logs (ABEL-002), RPC reachable without
+  being local (ABEL-003), oversized messages (ABEL-004).
 - **Spec & docs** shows, from the server's own resources: the threat model and
   the ten-assumption table, the handshake and record layer spec with the test
   list, the commit plan and one-day order, and the worklog.
@@ -206,6 +252,7 @@ console. Each demo plays the attacker against the real code:
 | replay | A7 | resent frame closes the session |
 | tamper | A4 | one flipped bit closes the session |
 | reorder | A7 | swapped frames close the session |
+| oversize | A6, A7 | a frame announced as 4 GiB, one byte over 1 MiB, or shorter than its tag closes the session before any allocation (ABEL-004) |
 | canonical | A8, A10 | second encodings of one value (ML-KEM coefficient + q, X25519 high bit or 9 + p, repeated or unsorted suites, trailing byte) are refused |
 | classical | A1 | explained only: no quantum computer was used |
 

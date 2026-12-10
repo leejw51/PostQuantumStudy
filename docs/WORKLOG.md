@@ -132,3 +132,38 @@ Verification:
 - Looked at screenshots: overview (en), demos (ko, yue), docs (en), 520 px wide (ko).
 - Not done: review of the Korean and Cantonese text by a native speaker; any
   browser other than Chrome; a real GPU check of the 3D view in this run.
+
+## Later still: install command, checklist, the whole advisory
+
+Asked for: a `pqmcp` program that installs itself into Claude Code and prints
+sample prompts; a four-point check of the server; the web to test the
+ASA-2026-001 edge cases.
+
+Done:
+- `pqmcp` (second name for the same program), `pqmcp install / uninstall /
+  guide`. Registration goes through `claude mcp add`; no config file is edited
+  here. Tested against a stand-in `claude` that records its arguments, and the
+  registered command line is started and answers `initialize`.
+- Checklist audit. Findings, all fixed:
+  1. The channel code wiped its keys; the wallet and envelope code (brought
+     from the earlier project) did not.
+  2. The stored wallet record derived `Debug` with the mnemonic in it.
+  3. With `PQ_MCP_LOG=trace` the MCP library logged whole messages, so an
+     exported mnemonic reached the log. Found by the new secrets test.
+- `oversize` demo (ABEL-004) and `POST /api/advisory` with ABEL-002 and
+  ABEL-003 checks; a button on the web page runs all four.
+
+Failed, and what was decided:
+- First version of the secrets test sent tool calls without `initialize`.
+  Every call was refused and the test would have passed for the wrong reason.
+  Now each call asserts success or the expected refusal.
+- The same test then hung: trace logging filled a pipe nobody read. Log goes
+  to a file.
+- An assertion that no output contains a `"mnemonic"` field was wrong:
+  `pq_info` describes the mnemonic format. Kept the real check (no four
+  consecutive words of the phrase anywhere).
+
+Verification: `make check` (90 workspace tests, 7 frontend), `make
+web-autotest` 50 of 50, `make install` then `claude mcp list` shows
+`pqmcp ... Connected`.
+Not done: memory inspection to confirm wiping.
